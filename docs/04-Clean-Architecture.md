@@ -1,0 +1,126 @@
+# Clean Architecture — AI Chatbot Restaurant Platform
+
+**Status:** Draft v1.0
+**Terakhir diperbarui:** 22 Juli 2026
+**Dokumen terkait:** 03-System-Architecture.md, 10-CLAUDE.md, 11-Coding-Standards.md
+
+## 1. Tujuan Dokumen
+
+Dokumen ini mendefinisikan struktur kode aplikasi FastAPI: empat lapisan Clean Architecture, aturan dependensi, struktur direktori, dan contoh alur satu use case. 03-System-Architecture.md menjelaskan *komponen sistem*; dokumen ini menjelaskan *bagaimana kode di dalam service FastAPI diorganisir*.
+
+## 2. Empat Lapisan
+
+```
+        ┌──────────────────────────────────────────┐
+        │  API (Presentation)                       │  FastAPI routers, schemas (Pydantic),
+        │                                           │  dependency injection, error handler
+        ├──────────────────────────────────────────┤
+        │  Application                              │  Use cases, orchestration, RBAC/scope
+        │                                           │  enforcement, interface (port) definitions
+        ├──────────────────────────────────────────┤
+        │  Domain                                   │  Entities, value objects, aturan bisnis
+        │                                           │  murni — TANPA dependensi eksternal
+        ├──────────────────────────────────────────┤
+        │  Infrastructure                           │  SQLAlchemy repos, WUZAPI client,
+        │                                           │  OpenRouter client, Redis, config
+        └──────────────────────────────────────────┘
+```
+
+**Aturan dependensi (satu-satunya aturan yang tidak boleh dilanggar):** dependensi selalu mengarah ke dalam — API → Application → Domain. Infrastructure mengimplementasikan interface milik Application/Domain (dependency inversion). `domain/` tidak mengimpor apa pun dari lapisan lain, tidak juga dari FastAPI/SQLAlchemy/Pydantic.
+
+## 3. Tanggung Jawab per Lapisan
+
+### 3.1 Domain
+
+- **Entities:** `Tenant`, `Brand`, `Outlet`, `User`, `MenuItem`, `Faq`, `Promotion`, `Conversation`, `Message`, `WhatsappInstance` — dataclass murni Python dengan perilaku (mis. `Promotion.is_active_at(now, tz)`).
+- **Value objects:** `PhoneNumber` (normalisasi nomor WA), `Money`, `OpeningHours`, `Role`.
+- **Aturan bisnis murni:** aturan override brand→outlet untuk menu/FAQ/promo, validasi hierarki, nilai enum yang sah.
+- Tidak tahu-menahu soal database, HTTP, atau AI.
+
+### 3.2 Application
+
+- **Use cases** (satu kelas/fungsi per aksi): `HandleIncomingMessage`, `BuildOutletContext`, `GenerateAiReply`, `CreateMenuItem`, `PairWhatsappInstance`, `AuthenticateUser`, dst.
+- **Ports (interface):** `MenuRepository`, `ConversationRepository`, `WhatsappGateway`, `AiGateway`, `Clock` — didefinisikan sebagai `Protocol` di sini, diimplementasikan di Infrastructure.
+- **Penegakan scope multi-tenant & RBAC:** use case menerima `RequestContext` (user, tenant_id, scope) dan meneruskan filter ke repository. Ini titik penegakan utama (lihat 14-Multi-Tenant-Design.md).
+- **DTO:** input/output use case sebagai dataclass sederhana — bukan skema Pydantic API, bukan model ORM.
+
+### 3.3 Infrastructure
+
+- **Repositories:** implementasi SQLAlchemy 2.0 async atas port repository; mapping ORM model ↔ domain entity di sini.
+- **Gateways:** `WuzapiClient` (implementasi `WhatsappGateway`), `OpenRouterClient` (implementasi `AiGateway`) — httpx async, retry/backoff, timeout.
+- **Config:** pydantic-settings membaca environment variable.
+- **Cache/queue Redis** (opsional MVP).
+
+### 3.4 API (Presentation)
+
+- FastAPI routers per resource (mengikuti 07-API-Specification.md), skema request/response Pydantic, mapping DTO ↔ skema.
+- Dependency injection: resolve `RequestContext` dari JWT, wiring use case dengan implementasi infrastructure.
+- Exception handler global: domain/application error → amplop error API (mis. `EntityNotFound` → 404, `ScopeViolation` → 404, `ValidationError` → 400).
+
+## 4. Struktur Direktori
+
+Struktur di bawah berada di dalam folder `backend/` pada monorepo (layout root repo — termasuk `frontend/`, `docs/`, `.claude/` — didefinisikan di AGENTS.md §1).
+
+```
+app/
+├── domain/
+│   ├── entities/          # tenant.py, brand.py, outlet.py, menu_item.py, ...
+│   ├── value_objects/     # phone_number.py, money.py, opening_hours.py, role.py
+│   └── errors.py          # EntityNotFound, ScopeViolation, DomainValidationError
+├── application/
+│   ├── use_cases/
+│   │   ├── messaging/     # handle_incoming_message.py, generate_ai_reply.py
+│   │   ├── catalog/       # create_menu_item.py, update_faq.py, ...
+│   │   ├── identity/      # authenticate_user.py, ...
+│   │   └── whatsapp/      # pair_instance.py, ...
+│   ├── ports/             # repositories.py, gateways.py, clock.py (Protocols)
+│   └── context.py         # RequestContext (user, tenant_id, scope)
+├── infrastructure/
+│   ├── db/
+│   │   ├── models/        # ORM models SQLAlchemy
+│   │   ├── repositories/  # implementasi ports
+│   │   └── migrations/    # Alembic
+│   ├── gateways/          # wuzapi_client.py, openrouter_client.py
+│   ├── cache/             # redis (opsional)
+│   └── config.py
+├── api/
+│   ├── routers/           # auth.py, menus.py, webhooks.py, ...
+│   ├── schemas/           # Pydantic request/response
+│   ├── deps.py            # DI: current_user, request_context, use cases
+│   └── errors.py          # exception handlers
+└── main.py
+tests/
+├── unit/                  # domain + use cases (port di-fake)
+├── integration/           # repositories vs Postgres nyata (testcontainers)
+└── api/                   # httpx AsyncClient end-to-end per endpoint
+```
+
+## 5. Contoh Alur: Pesan WhatsApp Masuk
+
+1. `api/routers/webhooks.py` menerima POST, memvalidasi skema Pydantic + webhook secret.
+2. Router memanggil use case `HandleIncomingMessage(dto)`.
+3. Use case: resolve instance via `WhatsappInstanceRepository.find_by_phone()` → dapatkan outlet/tenant → find-or-create `Conversation` → simpan `Message` inbound (idempoten via `wa_message_id`).
+4. Use case `GenerateAiReply`: `BuildOutletContext` mengambil menu/FAQ/promo via ports → susun prompt (aturan di 12-Prompt-Engineering.md) → panggil `AiGateway.complete()`.
+5. Balasan disimpan sebagai `Message` outbound, dikirim via `WhatsappGateway.send_text()`.
+6. Kegagalan gateway → fallback message + log; router webhook sendiri sudah mengembalikan 200 lebih awal (proses AI berjalan sebagai background task — lihat 07-API-Specification.md §7).
+
+Domain dan Application di alur ini sepenuhnya bisa diuji tanpa Postgres, WUZAPI, maupun OpenRouter — cukup fake ports.
+
+## 6. Konvensi Pengujian per Lapisan
+
+| Lapisan | Jenis test | Dependensi |
+|---|---|---|
+| Domain | Unit murni | Tidak ada |
+| Application | Unit dengan fake ports | Tidak ada I/O |
+| Infrastructure | Integration | Postgres via testcontainers; WUZAPI/OpenRouter di-mock di level HTTP (respx) |
+| API | End-to-end ringan | App penuh dengan infrastruktur test |
+
+Target: logika bisnis (domain + application) memiliki cakupan test tertinggi karena paling murah diuji. Detail tooling di 11-Coding-Standards.md.
+
+## 7. Anti-Pattern yang Dilarang
+
+- Router FastAPI memanggil repository/ORM langsung (melewati use case).
+- Model ORM dipakai sebagai response API atau dikirim ke domain.
+- Business rule di router atau di model ORM.
+- Use case mengimpor `fastapi`, `sqlalchemy`, atau SDK eksternal.
+- Filter `tenant_id` "diserahkan ke pemanggil" — repository harus menuntutnya secara eksplisit di signature.

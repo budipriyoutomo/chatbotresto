@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "source": ".agents/skills",
+  "installTarget": ".claude/skills",
+  "skills": {
+    "resto-bot-dev": {
+      "source": ".agents/skills/resto-bot-dev",
+      "installed": ".claude/skills/resto-bot-dev"
+    },
+    "caveman": {
+      "source": ".agents/skills/caveman",
+      "installed": ".claude/skills/caveman"
+    }
+  }
+}
