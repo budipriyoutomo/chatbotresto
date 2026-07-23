@@ -40,7 +40,7 @@ Dokumen ini mendefinisikan struktur kode aplikasi FastAPI: empat lapisan Clean A
 ### 3.2 Application
 
 - **Use cases** (satu kelas/fungsi per aksi): `HandleIncomingMessage`, `BuildOutletContext`, `GenerateAiReply`, `CreateMenuItem`, `PairWhatsappInstance`, `AuthenticateUser`, dst.
-- **Ports (interface):** `MenuRepository`, `ConversationRepository`, `WhatsappGateway`, `AiGateway`, `Clock` — didefinisikan sebagai `Protocol` di sini, diimplementasikan di Infrastructure.
+- **Ports (interface):** `MenuRepository`, `ConversationRepository`, `WhatsappGateway`, `AiGateway`, `Clock`, plus port keamanan `PasswordHasher`/`TokenService`/`LoginThrottle` — didefinisikan sebagai `Protocol` di sini, diimplementasikan di Infrastructure (aplikasi tidak pernah mengimpor SDK kripto/JWT langsung).
 - **Penegakan scope multi-tenant & RBAC:** use case menerima `RequestContext` (user, tenant_id, scope) dan meneruskan filter ke repository. Ini titik penegakan utama (lihat 14-Multi-Tenant-Design.md).
 - **DTO:** input/output use case sebagai dataclass sederhana — bukan skema Pydantic API, bukan model ORM.
 
@@ -71,17 +71,21 @@ app/
 │   ├── use_cases/
 │   │   ├── messaging/     # handle_incoming_message.py, generate_ai_reply.py
 │   │   ├── catalog/       # create_menu_item.py, update_faq.py, ...
-│   │   ├── identity/      # authenticate_user.py, ...
+│   │   ├── identity/      # authenticate_user.py, refresh_token.py, get_current_user.py
+│   │   ├── organization/  # tenants.py, brands.py, outlets.py (CRUD hierarki)
 │   │   └── whatsapp/      # pair_instance.py, ...
-│   ├── ports/             # repositories.py, gateways.py, clock.py (Protocols)
+│   ├── ports/             # repositories.py, gateways.py, security.py, clock.py (Protocols)
 │   └── context.py         # RequestContext (user, tenant_id, scope)
 ├── infrastructure/
 │   ├── db/
 │   │   ├── models/        # ORM models SQLAlchemy
 │   │   ├── repositories/  # implementasi ports
-│   │   └── migrations/    # Alembic
+│   │   ├── migrations/    # Alembic
+│   │   └── seed.py        # data demo (05 §7)
 │   ├── gateways/          # wuzapi_client.py, openrouter_client.py
+│   ├── security/          # password_hasher.py (argon2), token_service.py (JWT), login_throttle.py
 │   ├── cache/             # redis (opsional)
+│   ├── clock.py           # SystemClock
 │   └── config.py
 ├── api/
 │   ├── routers/           # auth.py, menus.py, webhooks.py, ...

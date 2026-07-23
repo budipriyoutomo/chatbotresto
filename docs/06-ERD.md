@@ -180,7 +180,7 @@ Promo "aktif" = `is_active = true AND starts_at <= now() AND (ends_at IS NULL OR
 | content | TEXT | NOT NULL | Isi dokumen (sumber RAG, lihat 13-RAG-Architecture.md) |
 | doc_type | VARCHAR(50) | NOT NULL, DEFAULT 'general' | general / sop / policy / dll. |
 | is_active | BOOLEAN | NOT NULL, DEFAULT true | |
-| embedding | VECTOR | NULL | Kolom pgvector — fase RAG, boleh ditunda di MVP |
+| embedding | VECTOR | NULL | Kolom pgvector — fase RAG. **Belum dibuat**: migrasi `0001_initial` sengaja menghilangkannya agar MVP tidak bergantung pada extension pgvector; ditambahkan lewat migrasi tersendiri saat fase RAG (13-RAG-Architecture.md) |
 | deleted_at | TIMESTAMPTZ | NULL | |
 
 ### 3.10 conversations

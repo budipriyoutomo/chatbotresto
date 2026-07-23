@@ -3,7 +3,7 @@
 **Status:** Draft v1.0
 **Terakhir diperbarui:** 22 Juli 2026
 
-Dokumen ini adalah instruksi kerja untuk AI coding assistant (Claude/Claude Code) dan pengembang yang berkontribusi ke repo platform AI Chatbot Restaurant. Letakkan salinannya sebagai `CLAUDE.md` di root repository, berdampingan dengan `AGENTS.md` (versi lengkap — bila keduanya berbeda, AGENTS.md yang menang). Seluruh dokumen referensi 01–17 berada di folder `docs/` repo.
+Dokumen ini adalah instruksi kerja untuk AI coding assistant (Claude/Claude Code) dan pengembang yang berkontribusi ke repo platform AI Chatbot Restaurant. Letakkan salinannya sebagai `CLAUDE.md` di root repository, berdampingan dengan `AGENTS.md` (versi lengkap — bila keduanya berbeda, AGENTS.md yang menang). Dokumen referensi 01–09 dan 11–17 berada di folder `docs/` repo; slot 10 adalah file ini (`CLAUDE.md`) di root, yang dirujuk dokumen lain sebagai `10-CLAUDE.md`.
 
 ## 1. Sumber Kebenaran
 

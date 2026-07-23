@@ -132,7 +132,10 @@ AUTH_INVALID_CREDENTIALS    AUTH_TOKEN_EXPIRED         AUTH_TOKEN_INVALID
 PERMISSION_DENIED           RESOURCE_NOT_FOUND         RESOURCE_CONFLICT
 VALIDATION_ERROR            RATE_LIMIT_EXCEEDED        TENANT_SUSPENDED
 AI_GENERATION_FAILED        WHATSAPP_SEND_FAILED       WEBHOOK_INVALID_SECRET
+INTERNAL_ERROR
 ```
+
+`INTERNAL_ERROR` khusus untuk kegagalan tak terduga (500) — pesannya selalu generik, tidak pernah memuat detail internal. Pemetaan lengkap error → status ada di 07-API-Specification.md §1.
 
 ### HTTP Status Code:
 
@@ -176,6 +179,12 @@ APP_ENV=development
 SECRET_KEY=...                       # JWT signing
 DATABASE_URL=postgresql+asyncpg://...
 REDIS_URL=redis://redis:6379/0       # opsional
+
+JWT_ALGORITHM=HS256                  # default HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=60       # ≤ 60 (07 §1)
+REFRESH_TOKEN_EXPIRE_DAYS=14
+LOGIN_MAX_FAILURES=5                 # rate limit login (07 §3)
+LOGIN_WINDOW_SECONDS=900
 
 OPENROUTER_API_KEY=...
 OPENROUTER_DEFAULT_MODEL=...         # ganti model di sini, 0 perubahan kode
