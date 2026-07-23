@@ -41,6 +41,13 @@ SECRET_KEY=...                      # JWT signing
 DATABASE_URL=postgresql+asyncpg://...
 REDIS_URL=redis://redis:6379/0      # opsional
 
+# Auth (default aman; override bila perlu)
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=60      # ≤ 60 (07-API-Specification §1)
+REFRESH_TOKEN_EXPIRE_DAYS=14
+LOGIN_MAX_FAILURES=5                # rate limit login (07 §3)
+LOGIN_WINDOW_SECONDS=900
+
 # Integrasi
 OPENROUTER_API_KEY=...
 OPENROUTER_DEFAULT_MODEL=...
@@ -51,7 +58,9 @@ WUZAPI_ADMIN_TOKEN=...
 ENCRYPTION_KEY=...                  # enkripsi wuzapi_token di DB (06-ERD §3.5)
 ```
 
-`.env` produksi tidak di-commit; template di `.env.example`. Secret produksi disimpan di secret manager VM/CI, bukan di repo.
+`.env` produksi tidak di-commit; template di `backend/.env.example`. Secret produksi disimpan di secret manager VM/CI, bukan di repo.
+
+Variabel integrasi (`OPENROUTER_*`, `WUZAPI_*`, `ENCRYPTION_KEY`) belum dipakai sampai Sprint 2–3; di kode nilainya opsional agar app tetap bisa boot tanpa keduanya, tapi wajib diisi sebelum pipeline WhatsApp/AI diaktifkan.
 
 ## 4. Lingkungan
 

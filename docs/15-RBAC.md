@@ -51,6 +51,7 @@ Keputusan yang perlu digarisbawahi:
 - Dua tahap pengecekan di Application Layer: **(1) permission** — bolehkah peran ini melakukan aksi ini (403 bila tidak); **(2) scope** — apakah resource berada dalam tenant/brand/outlet user (404 bila tidak, 07-API-Specification.md §1).
 - Penegakan di use case/repository, bukan hanya dekorator router — endpoint baru yang lupa dekorator tidak boleh otomatis terbuka.
 - Fase MVP: cukup `super_admin` + `tenant_admin` yang aktif dipakai (07-API-Specification.md §2); BM/OM sudah ada di skema tapi UI/alurnya menyusul Fase 2.
+- Status implementasi Sprint 1: pada endpoint tenant/brand/outlet, peran BM/OM masih ditolak **403** (belum ada penyaringan per-assignment). Hak baca ber-scope (`R*`) untuk BM/OM di tabel §2 dikerjakan bersama E2-S5 di Sprint 5 — matriks di atas tetap jadi target, bukan cerminan kode saat ini.
 
 ## 4. Audit
 

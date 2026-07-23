@@ -17,7 +17,7 @@ Exit: `docker compose up` → login → CRUD tenant/brand/outlet via API oleh SA
   - [x] Test pertama + `/healthz` (RED→GREEN), quality gate lokal hijau
   - [x] `Dockerfile` backend (entrypoint: alembic upgrade → uvicorn) + `.env.example`
   - [x] CI workflow `.github/workflows/ci.yml` (ruff+mypy+pytest+pip-audit+build)
-  - [ ] `/update-docs`: daftarkan `GET /healthz` di `docs/07-API-Specification.md` (ditunda user)
+  - [x] `/update-docs`: 07 (healthz + pemetaan error + aturan scope list), AGENTS/09 (env auth + `INTERNAL_ERROR`), 04 (struktur folder aktual), 06 (embedding ditunda), 15 (status peran MVP), CLAUDE.md
   - [ ] Verifikasi CI hijau di GitHub (push pertama)
 - [~] **E1-S2** (M) Skema DB inti termigrasi + seed demo
   - [x] ORM model **semua** tabel `docs/06-ERD.md` (13 tabel; embedding pgvector ditunda)
@@ -85,6 +85,7 @@ Exit: demo stabil 1 minggu tanpa intervensi; semua metrik MVP terukur.
 - [ ] Golden test set skenario prompt lengkap (12 §5)
 - [ ] Background task balasan (07 §7) + retry (08 §2)
 - [ ] Rate limit webhook & throttle per pelanggan (07 §8)
+- [ ] Pindahkan login throttle dari in-memory ke Redis — utang teknis Sprint 1 (`infrastructure/security/login_throttle.py`), syarat backend benar-benar stateless (AGENTS §10 #14)
 - [ ] **E7-S1** (M) Observability — log terstruktur ber-context, metrik latensi/kegagalan, `/healthz` cek DB, alert dasar
 - [ ] Test isolasi multi-tenant menyeluruh (11 §5)
 

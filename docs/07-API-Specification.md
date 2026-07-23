@@ -26,6 +26,35 @@
 
 **Kode status:** 200 (OK), 201 (created), 204 (deleted), 400 (validasi), 401 (token tidak valid), 403 (peran tidak berhak atas aksi), 404 (tidak ditemukan / di luar scope), 409 (konflik, mis. slug duplikat), 422 (body tidak sesuai skema), 429 (rate limit), 500.
 
+Pemetaan error domain → status & `code` (implementasi di `api/errors.py`):
+
+| Kondisi | Status | `code` |
+|---|---|---|
+| Kredensial login salah / akun nonaktif | 401 | `AUTH_INVALID_CREDENTIALS` |
+| Token kedaluwarsa | 401 | `AUTH_TOKEN_EXPIRED` |
+| Token tidak valid / bukan tipe yang benar / header hilang | 401 | `AUTH_TOKEN_INVALID` |
+| Peran tidak berhak atas aksi | 403 | `PERMISSION_DENIED` |
+| Tenant suspended | 403 | `TENANT_SUSPENDED` |
+| Resource tidak ada **atau** di luar scope | 404 | `RESOURCE_NOT_FOUND` |
+| Uniqueness dilanggar (mis. slug duplikat) | 409 | `RESOURCE_CONFLICT` |
+| Validasi aturan bisnis (slug/timezone/jam buka tidak valid) | 400 | `VALIDATION_ERROR` |
+| Body tidak sesuai skema Pydantic | 422 | `VALIDATION_ERROR` |
+| Rate limit terlampaui | 429 | `RATE_LIMIT_EXCEEDED` |
+| Kegagalan tak terduga (detail internal tidak dibocorkan) | 500 | `INTERNAL_ERROR` |
+
+## 1a. Health
+
+### GET /healthz
+
+Endpoint liveness tanpa auth dan di luar `/api/v1` (dipakai Docker Compose & reverse proxy, lihat 09-Deployment.md §6).
+
+```json
+// Response 200
+{ "data": { "status": "ok" }, "meta": {} }
+```
+
+Di MVP endpoint ini belum memeriksa koneksi DB; pengecekan dependensi menyusul bersama observability Sprint 4.
+
 ## 2. Ringkasan Endpoint & RBAC
 
 Legenda peran: **SA** = Super Admin, **TA** = Tenant Admin, **BM** = Brand Manager, **OM** = Outlet Manager. ✓* = hanya dalam scope assignment-nya.
@@ -107,9 +136,11 @@ Semua resource master mengikuti pola yang sama; contoh untuk `menus`, resource l
 
 Catatan per resource (di luar pola umum):
 
-- **tenants** — hanya SA yang bisa create/update/delete; `slug` unik global.
-- **brands** — `slug` unik per tenant; 409 bila duplikat.
-- **outlets** — menyertakan `opening_hours` (JSONB per hari) dan `timezone`; validasi format jam di Application Layer.
+- **tenants** — hanya SA yang bisa create/update/delete; `slug` unik global. TA boleh `PATCH` tenant-nya sendiri terbatas pada `name`/`settings`; mengubah `status` → 403 (15-RBAC.md §2 "U terbatas").
+- **brands** — `slug` unik per tenant; 409 bila duplikat. Body create menyertakan `tenant_id`; untuk non-SA nilainya wajib sama dengan tenant pemanggil (beda → 404).
+- **outlets** — menyertakan `opening_hours` (JSONB per hari) dan `timezone`; validasi format jam di Application Layer. Body create **tidak** memuat `tenant_id`: tenant diturunkan dari `brand_id` (brand di luar scope → 404). `slug` unik per brand.
+
+**Scope pada endpoint list.** Karena repository selalu menuntut scope eksplisit (14-Multi-Tenant-Design.md §3), `GET /brands` dan `GET /outlets` memakai `?tenant_id=` sebagai berikut: untuk SA parameter ini **wajib** (tanpa itu → 400 `VALIDATION_ERROR`), sedangkan untuk peran lain parameter diabaikan dan scope diambil dari token. `GET /outlets` juga menerima `?brand_id=` sebagai filter tambahan.
 - **users** — create menyertakan `role` dan (untuk BM/OM) daftar `brand_ids`/`outlet_ids` assignment; password minimal 12 karakter; TA tidak bisa membuat SA.
 - **menus/faqs/promotions** — `outlet_id: null` berarti berlaku semua outlet brand; baris ber-`outlet_id` adalah override lokal (lihat 06-ERD.md §3.6). OM hanya boleh membuat baris dengan `outlet_id` = outlet miliknya.
 - **promotions** — validasi `starts_at < ends_at`; list mendukung `?active=true` (evaluasi pada timezone outlet).
