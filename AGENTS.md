@@ -132,7 +132,7 @@ AUTH_INVALID_CREDENTIALS    AUTH_TOKEN_EXPIRED         AUTH_TOKEN_INVALID
 PERMISSION_DENIED           RESOURCE_NOT_FOUND         RESOURCE_CONFLICT
 VALIDATION_ERROR            RATE_LIMIT_EXCEEDED        TENANT_SUSPENDED
 AI_GENERATION_FAILED        WHATSAPP_SEND_FAILED       WEBHOOK_INVALID_SECRET
-INTERNAL_ERROR
+WHATSAPP_GATEWAY_UNAVAILABLE                           INTERNAL_ERROR
 ```
 
 `INTERNAL_ERROR` khusus untuk kegagalan tak terduga (500) — pesannya selalu generik, tidak pernah memuat detail internal. Pemetaan lengkap error → status ada di 07-API-Specification.md §1.
@@ -154,7 +154,7 @@ INTERNAL_ERROR
 ### Prinsip utama:
 
 - **Semua AI call melalui port `AiGateway`** (implementasi: `infrastructure/gateways/openrouter_client.py`) — tidak boleh inline di router atau use case
-- **Semua WhatsApp call melalui port `WhatsappGateway`** (implementasi: `wuzapi_client.py`)
+- **Semua WhatsApp call melalui port `WhatsappGateway`** (implementasi: `infrastructure/gateways/wuzapi_gateway.py`) — kegagalan transport/non-2xx dinormalisasi jadi `WhatsappGatewayUnavailable` (503) di adapter, bukan httpx exception yang bocor ke atas
 - **Nama model tidak boleh di-hardcode** — selalu dari `OPENROUTER_DEFAULT_MODEL` (override per tenant via `tenants.settings`)
 - **Prompt hanya disusun di Guardrail/Prompt Layer** (application) sesuai template 12 §2 — router dan gateway tidak menyentuh prompt
 
@@ -164,10 +164,14 @@ INTERNAL_ERROR
 |---|---|
 | OpenRouter timeout > 30 detik | Retry max 2x (backoff); tetap gagal → kirim pesan fallback ber-bahasa, log + metrik `ai_failure` |
 | OpenRouter error 5xx | Sama seperti timeout |
-| WUZAPI send gagal | Retry dengan backoff; kegagalan final tercatat di message |
+| WUZAPI send gagal | Retry 2x dengan exponential backoff (0.5s, 1s); kegagalan final tetap dicatat sebagai message outbound (`wa_message_id` NULL) + log warning |
+| Balasan melebihi throttle per pelanggan | Balasan di-drop & di-log; pesan inbound tetap tercatat (07 §8) |
 | Webhook payload tanpa secret valid | 401, tidak diproses, log peringatan |
 | `wa_message_id` duplikat | 200 `duplicate_ignored` — bukan error (agar WUZAPI tidak retry terus) |
 | Nomor WA tujuan tak dikenal | Log & abaikan — jangan crash pipeline |
+| WUZAPI tak bisa dihubungi saat register/pair instance | 503 `WHATSAPP_GATEWAY_UNAVAILABLE`; tidak ada baris yang tersimpan |
+| WUZAPI tak bisa dihubungi saat baca status instance | Kembalikan status terakhir yang tercatat (200), jangan gagalkan read |
+| WUZAPI tak bisa dihubungi saat hapus instance | Baris tetap dihapus (204) supaya outlet bisa didaftarkan ulang |
 
 > ⚠️ **Kegagalan AI tidak boleh membuat pelanggan tanpa balasan.** Selalu ada fallback message. Dan webhook **selalu balas 200 cepat** — pemanggilan AI berjalan sebagai background task (07 §7).
 
@@ -185,12 +189,24 @@ ACCESS_TOKEN_EXPIRE_MINUTES=60       # ≤ 60 (07 §1)
 REFRESH_TOKEN_EXPIRE_DAYS=14
 LOGIN_MAX_FAILURES=5                 # rate limit login (07 §3)
 LOGIN_WINDOW_SECONDS=900
+REPLY_THROTTLE_MAX=5                 # balasan per nomor pelanggan per window (07 §8)
+REPLY_THROTTLE_WINDOW_SECONDS=60
+WEBHOOK_THROTTLE_MAX=60              # event webhook per instance per window (07 §8)
+WEBHOOK_THROTTLE_WINDOW_SECONDS=60
+
+LOG_LEVEL=INFO                       # observability E7-S1 (03 §9, 09 §6)
+LOG_FORMAT=json                      # json untuk log shipper; text untuk dev
+STALE_INSTANCE_CHECK_INTERVAL_SECONDS=60
+STALE_INSTANCE_THRESHOLD_SECONDS=300 # disconnected lebih lama dari ini → alert
+
+PUBLIC_BASE_URL=https://api.example.com  # origin publik API; dasar URL webhook ke WUZAPI
 
 OPENROUTER_API_KEY=...
 OPENROUTER_DEFAULT_MODEL=...         # ganti model di sini, 0 perubahan kode
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1  # default; override untuk proxy internal
 WUZAPI_BASE_URL=http://wuzapi:8080
 WUZAPI_ADMIN_TOKEN=...
-ENCRYPTION_KEY=...                   # enkripsi wuzapi_token di DB
+ENCRYPTION_KEY=...                   # kunci Fernet (urlsafe base64 32 byte), enkripsi wuzapi_token di DB
 ```
 
 ```env
@@ -274,11 +290,13 @@ backend/
 │   │   │   ├── catalog/       ← create_menu_item.py, ...
 │   │   │   ├── identity/      ← authenticate_user.py, ...
 │   │   │   └── whatsapp/      ← pair_instance.py, ...
-│   │   ├── ports/             ← repositories.py, gateways.py (Protocols)
+│   │   ├── ports/             ← repositories.py, whatsapp.py, ai.py, metrics.py (Protocols)
 │   │   └── context.py         ← RequestContext (user, tenant_id, scope)
 │   ├── infrastructure/
 │   │   ├── db/                ← models/, repositories/, migrations/ (Alembic)
 │   │   ├── gateways/          ← wuzapi_client.py, openrouter_client.py
+│   │   ├── observability/     ← metrics.py (sink counter+measurement), logging.py (JSON +
+│   │   │                        context tenant/outlet), stale_instance_monitor.py (watchdog)
 │   │   ├── cache/             ← redis (opsional)
 │   │   └── config.py          ← pydantic-settings
 │   ├── api/

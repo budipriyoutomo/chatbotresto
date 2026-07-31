@@ -40,7 +40,11 @@ Pemetaan error domain → status & `code` (implementasi di `api/errors.py`):
 | Validasi aturan bisnis (slug/timezone/jam buka tidak valid) | 400 | `VALIDATION_ERROR` |
 | Body tidak sesuai skema Pydantic | 422 | `VALIDATION_ERROR` |
 | Rate limit terlampaui | 429 | `RATE_LIMIT_EXCEEDED` |
+| WUZAPI tidak bisa dihubungi / menolak request | 503 | `WHATSAPP_GATEWAY_UNAVAILABLE` |
+| OpenRouter timeout/error/jawaban tak terpakai | 503 | `AI_GENERATION_FAILED` |
 | Kegagalan tak terduga (detail internal tidak dibocorkan) | 500 | `INTERNAL_ERROR` |
+
+`AI_GENERATION_FAILED` tidak pernah sampai ke pelanggan: pipeline balasan menangkapnya dan mengirim pesan fallback (§7). Pemetaan di atas berlaku bila kelak ada endpoint sinkron yang memanggil AI.
 
 ## 1a. Health
 
@@ -50,10 +54,15 @@ Endpoint liveness tanpa auth dan di luar `/api/v1` (dipakai Docker Compose & rev
 
 ```json
 // Response 200
-{ "data": { "status": "ok" }, "meta": {} }
+{ "data": { "status": "ok", "database": "ok" }, "meta": {} }
 ```
 
-Di MVP endpoint ini belum memeriksa koneksi DB; pengecekan dependensi menyusul bersama observability Sprint 4.
+```json
+// Response 503 — DB tidak terjangkau
+{ "data": { "status": "degraded", "database": "unavailable" }, "meta": {} }
+```
+
+Sejak E7-S1 probe menjalankan `SELECT 1` ke database: container yang menjawab 200 padahal DB-nya mati akan tetap dianggap sehat oleh load balancer dan terus menerima trafik. Endpoint ini publik, jadi **alasan kegagalan tidak pernah muncul di body** — hanya di log (AGENTS §10 #6). Perhatikan bentuk amplopnya: kegagalan di sini memakai amplop `data` (status layanan), bukan amplop `error`, karena ini laporan kesehatan, bukan permintaan yang ditolak.
 
 ## 2. Ringkasan Endpoint & RBAC
 
@@ -69,7 +78,7 @@ Legenda peran: **SA** = Super Admin, **TA** = Tenant Admin, **BM** = Brand Manag
 | Menus | CRUD /menus | ✓ | ✓ | ✓* | ✓* (hanya outlet-nya) |
 | FAQs | CRUD /faqs | ✓ | ✓ | ✓* | ✓* |
 | Promotions | CRUD /promotions | ✓ | ✓ | ✓* | ✓* |
-| WA Instances | /whatsapp-instances (+ pair/status) | ✓ | ✓ | – | R* |
+| WA Instances | /whatsapp-instances (+ pair/status) | ✓ | ✓ | R* | R* |
 | Conversations | R /conversations, /messages | ✓ | ✓ | R* | R* |
 | Webhook | POST /webhooks/wuzapi | (secret) | | | |
 
@@ -140,22 +149,54 @@ Catatan per resource (di luar pola umum):
 - **brands** — `slug` unik per tenant; 409 bila duplikat. Body create menyertakan `tenant_id`; untuk non-SA nilainya wajib sama dengan tenant pemanggil (beda → 404).
 - **outlets** — menyertakan `opening_hours` (JSONB per hari) dan `timezone`; validasi format jam di Application Layer. Body create **tidak** memuat `tenant_id`: tenant diturunkan dari `brand_id` (brand di luar scope → 404). `slug` unik per brand.
 
-**Scope pada endpoint list.** Karena repository selalu menuntut scope eksplisit (14-Multi-Tenant-Design.md §3), `GET /brands` dan `GET /outlets` memakai `?tenant_id=` sebagai berikut: untuk SA parameter ini **wajib** (tanpa itu → 400 `VALIDATION_ERROR`), sedangkan untuk peran lain parameter diabaikan dan scope diambil dari token. `GET /outlets` juga menerima `?brand_id=` sebagai filter tambahan.
+**Scope pada endpoint list.** Karena repository selalu menuntut scope eksplisit (14-Multi-Tenant-Design.md §3), `GET /brands`, `GET /outlets`, `GET /menus`, `GET /faqs`, dan `GET /promotions` memakai `?tenant_id=` sebagai berikut: untuk SA parameter ini **wajib** (tanpa itu → 400 `VALIDATION_ERROR`), sedangkan untuk peran lain parameter diabaikan dan scope diambil dari token. `GET /outlets` juga menerima `?brand_id=` sebagai filter tambahan.
 - **users** — create menyertakan `role` dan (untuk BM/OM) daftar `brand_ids`/`outlet_ids` assignment; password minimal 12 karakter; TA tidak bisa membuat SA.
-- **menus/faqs/promotions** — `outlet_id: null` berarti berlaku semua outlet brand; baris ber-`outlet_id` adalah override lokal (lihat 06-ERD.md §3.6). OM hanya boleh membuat baris dengan `outlet_id` = outlet miliknya.
-- **promotions** — validasi `starts_at < ends_at`; list mendukung `?active=true` (evaluasi pada timezone outlet).
+- **menus/faqs/promotions** — `outlet_id: null` berarti berlaku semua outlet brand; baris ber-`outlet_id` adalah override lokal (lihat 06-ERD.md §3.6). OM hanya boleh membuat baris dengan `outlet_id` = outlet miliknya. Body create **tidak** memuat `tenant_id`: tenant diturunkan dari `brand_id` (brand di luar scope → 404). Bila `outlet_id` diisi, outlet wajib milik `brand_id` yang sama — beda brand → 400 `VALIDATION_ERROR`, outlet di luar scope tenant → 404. Status implementasi MVP: tulis (POST/PATCH/DELETE) hanya SA/TA, BM/OM → 403; baca terbuka untuk semua peran dalam tenant-nya (15-RBAC.md §3).
+- **menus** — `price` dikembalikan sebagai string 2 desimal (`"24000.00"`) mengikuti `NUMERIC(12,2)`; input menerima string atau angka. Nilai negatif, lebih dari 2 desimal, atau `currency` selain 3 huruf → 400 `VALIDATION_ERROR`. Filter list: `brand_id`, `outlet_id`, `category`, `is_available`, `q` (cocok pada `name`, wildcard `%`/`_` di-escape). Urutan: `name` A→Z.
+- **faqs** — filter `brand_id`, `outlet_id`, `is_active`; urutan `sort_order` lalu `created_at`.
+- **promotions** — validasi `starts_at < ends_at` dan keduanya wajib menyertakan offset timezone (datetime naive → 400). List mendukung `?active=true` = promo yang sedang berjalan saat request (`is_active` ∧ `starts_at ≤ now` ∧ (`ends_at` NULL ∨ `ends_at ≥ now`)); `?active=false` = kebalikannya. Karena kedua batas disimpan TIMESTAMPTZ (instan absolut), evaluasi tidak bergantung timezone outlet — timezone outlet hanya menentukan konversi saat operator memasukkan jam lokal. Urutan: `starts_at` terbaru dulu.
 
 ## 5. WhatsApp Instances
 
 | Method & path | Fungsi |
 |---|---|
-| GET /whatsapp-instances?outlet_id= | List instance + status koneksi |
+| GET /whatsapp-instances?tenant_id=&outlet_id= | List instance + status koneksi |
 | POST /whatsapp-instances | Daftarkan instance untuk sebuah outlet (1:1) |
 | POST /whatsapp-instances/{id}/pair | Mulai pairing → response berisi QR code (base64) dari WUZAPI |
 | GET /whatsapp-instances/{id}/status | Status real-time: disconnected / pairing / connected |
 | DELETE /whatsapp-instances/{id} | Putuskan sesi & hapus instance |
 
-`wuzapi_token` dan `webhook_secret` tidak pernah dikembalikan di response API.
+`wuzapi_token` dan `webhook_secret` tidak pernah dikembalikan di response API — keduanya tidak ada di schema response, bukan sekadar disembunyikan.
+
+**Scope pada list.** Sama seperti `GET /brands`/`GET /outlets`: `?tenant_id=` **wajib** untuk SA (tanpa itu → 400 `VALIDATION_ERROR`), diabaikan untuk peran lain (scope dari token). `?outlet_id=` adalah filter tambahan.
+
+**Aturan create.** Body hanya `outlet_id` + `phone_number`; `tenant_id` diturunkan dari outlet (outlet di luar scope → 404), tidak pernah dari input klien. `phone_number` dinormalisasi ke digit format internasional tanpa `+`/pemisah (mis. `+62 812-3456-7890` → `6281234567890`); format lokal berawalan `0` ditolak 400 karena kode negara tidak bisa ditebak. `webhook_secret` di-generate server (`secrets.token_urlsafe`), tidak pernah dikirim klien. Duplikat outlet **atau** nomor → 409 `RESOURCE_CONFLICT`; keduanya dicek sebelum WUZAPI dipanggil agar tidak meninggalkan sesi yatim di provider.
+
+```json
+// POST /whatsapp-instances — Request
+{ "outlet_id": "0f6c…", "phone_number": "+62 812-3456-7890" }
+
+// Response 201
+{
+  "data": {
+    "id": "9a1e…", "tenant_id": "3b7c…", "outlet_id": "0f6c…",
+    "phone_number": "6281234567890", "wuzapi_instance_id": "wz-outlet-17",
+    "status": "disconnected", "last_connected_at": null,
+    "created_at": "2026-07-23T10:00:00Z", "updated_at": "2026-07-23T10:00:00Z"
+  },
+  "meta": {}
+}
+
+// POST /whatsapp-instances/{id}/pair — Response 200
+{ "data": { "qr_code": "iVBORw0KGgo…", "expires_in": 60 }, "meta": {} }
+
+// GET /whatsapp-instances/{id}/status — Response 200
+{ "data": { "id": "9a1e…", "status": "connected", "last_connected_at": "2026-07-23T10:02:11Z" }, "meta": {} }
+```
+
+**Perilaku status.** Endpoint status menanyakan WUZAPI secara langsung dan menyimpan hasilnya bila berubah (`connected` juga men-stamp `last_connected_at`). Bila WUZAPI tidak bisa dihubungi, endpoint ini mengembalikan **status terakhir yang tercatat** (200) — bukan 503 — agar operator tetap bisa membaca kondisi terakhir. Status di luar kosakata yang dikenal dipetakan ke `disconnected`.
+
+**Kegagalan WUZAPI.** Register dan pair mengembalikan 503 `WHATSAPP_GATEWAY_UNAVAILABLE` bila provider gagal. DELETE bersifat best-effort: bila logout ke WUZAPI gagal, baris tetap dihapus (204) supaya outlet bisa didaftarkan ulang — sesi menggantung di provider dibersihkan manual.
 
 ## 6. Conversations (read-only)
 
@@ -171,14 +212,17 @@ Percakapan bersifat read-only lewat API ini di MVP; kirim pesan manual/handoff a
 
 ### POST /webhooks/wuzapi
 
-Endpoint publik yang menerima event pesan masuk dari WUZAPI.
+Endpoint publik (tanpa JWT) yang menerima event pesan masuk dari WUZAPI. Berbeda dari admin API, endpoint ini tetap memakai amplop standar (`{"data": …}` / `{"error": …}`, §1) — WUZAPI hanya butuh status 2xx.
 
-- **Autentikasi:** header `X-Webhook-Secret` dicocokkan dengan `whatsapp_instances.webhook_secret` instance terkait; payload tanpa secret valid → 401 dan tidak diproses.
-- **Idempotensi:** `wa_message_id` duplikat → 200 dengan `{"status": "duplicate_ignored"}` (bukan error, agar WUZAPI tidak retry terus).
-- **Respons cepat:** endpoint mengembalikan 200 segera setelah pesan tervalidasi & tercatat; pemanggilan AI dan pengiriman balasan berjalan async (background task) agar webhook tidak timeout.
+- **Autentikasi:** header `X-Webhook-Secret` dicocokkan (konstan-waktu) dengan `whatsapp_instances.webhook_secret` dari instance yang diidentifikasi `instance_id` di payload. Secret hilang/salah **atau** `instance_id` tak dikenal → **401 `WEBHOOK_INVALID_SECRET`**, tidak diproses. Instance tak dikenal sengaja tidak dibedakan dari secret salah agar keberadaan `instance_id` tidak bisa diprobe.
+- **Scope dari instance, bukan payload:** `tenant_id`/`outlet_id` yang dipakai untuk mencatat diambil dari instance hasil resolve — tidak pernah dari body — sehingga payload palsu tidak bisa menulis ke tenant lain.
+- **Idempotensi:** `wa_message_id` duplikat → 200 `{"data": {"status": "duplicate_ignored"}}` (bukan error, agar WUZAPI tidak retry terus). Dijamin cek `exists_by_wa_message_id` + constraint UNIQUE sebagai backstop.
+- **Respons cepat:** pesan divalidasi & dicatat sinkron (agar idempotensi bertahan lintas retry/restart), lalu 200 dikembalikan; penyusunan + pengiriman balasan berjalan sebagai **FastAPI BackgroundTask** yang membuka session DB sendiri. Kegagalan di background tidak pernah mengubah status webhook — WUZAPI sudah menerima 200-nya.
+- **Balasan (E6-S4):** MVP membalas **echo** teks pelanggan untuk memvalidasi jalur outbound; Sprint 3 (E5) menggantinya dengan pipeline AI tanpa mengubah plumbing kirim/catat/throttle. Pengiriman di-retry 2x dengan exponential backoff; kegagalan final tetap tercatat sebagai message `outbound` dengan `wa_message_id` NULL. Balasan yang kena throttle (§8) di-drop dan tidak menghasilkan baris outbound.
+- **Normalisasi & nomor asing:** `from` dinormalisasi seperti §5; nomor yang tak bisa diparse → dilog & diabaikan (200 `ignored`), tidak meng-crash pipeline.
 
 ```json
-// Request (bentuk payload mengikuti WUZAPI; contoh disederhanakan)
+// Request (bentuk payload mengikuti WUZAPI; contoh disederhanakan — bentuk final masih asumsi, §9)
 {
   "instance_id": "wz-outlet-17",
   "message_id": "3EB0…",
@@ -189,21 +233,27 @@ Endpoint publik yang menerima event pesan masuk dari WUZAPI.
   "timestamp": 1753167600
 }
 
-// Response 200
-{ "status": "accepted" }
+// Response 200 — pesan baru tercatat
+{ "data": { "status": "accepted" }, "meta": {} }
+
+// Response 200 — duplikat / event non-pesan
+{ "data": { "status": "duplicate_ignored" }, "meta": {} }
+{ "data": { "status": "ignored" }, "meta": {} }
 ```
 
-Event non-pesan (status koneksi, receipt) dicatat untuk monitoring dan tidak memicu pipeline AI.
+Event non-pesan (status koneksi, receipt) dan pesan non-teks di MVP di-abaikan (`ignored`) dan tidak memicu pipeline AI; pencatatannya untuk monitoring menyusul (E6-S5).
 
 ## 8. Rate Limiting & Keamanan
 
 - Admin API: 60 request/menit per token (429 bila lewat).
-- Webhook: dibatasi per instance untuk menahan banjir pesan; pesan pelanggan yang sama di-throttle (mis. maksimal N balasan AI/menit per nomor pelanggan) untuk menahan spam dan biaya AI.
+- **Webhook per instance (Sprint 4, sudah aktif):** maksimal `WEBHOOK_THROTTLE_MAX` event per `WEBHOOK_THROTTLE_WINDOW_SECONDS` per instance (default 60/60s) — rem banjir per outlet, bukan aturan bisnis. Event yang melewati kuota **di-drop tanpa dicatat** dan dijawab `200 {"status": "rate_limited"}`, bukan 429: 4xx justru membuat WUZAPI mengulang kiriman yang sedang kita buang. Kuota dihitung **setelah** verifikasi secret, supaya payload palsu ber-`instance_id` tebakan tidak bisa menghabiskan jatah outlet sungguhan.
+- **Throttle balasan per pelanggan (E6-S6):** maksimal `REPLY_THROTTLE_MAX` balasan per `REPLY_THROTTLE_WINDOW_SECONDS` per nomor pelanggan (default 5/60s), untuk menahan spam dan biaya AI.
+- Kedua counter di atas masih **in-memory per proses** (`infrastructure/messaging/throttle.py`, satu implementasi fixed-window untuk keduanya). Dengan lebih dari satu container, tiap proses punya jatah sendiri, sehingga limit efektif berlipat sebanyak jumlah container. Ini diterima secara sadar selama deploy MVP masih satu container; pemindahan ke Redis (bersama throttle login) dijadwalkan Sprint 5 dan **wajib selesai sebelum menambah replika app** (09 §7 langkah 2, AGENTS §10 #14).
 - Semua endpoint hanya lewat HTTPS (Nginx, lihat 09-Deployment.md). CORS dibatasi ke origin dashboard.
 - Response error tidak pernah membocorkan detail internal (stack trace, query).
 
 ## 9. Pertanyaan Terbuka
 
-- Kontrak payload WUZAPI final (bentuk event nyata) perlu diverifikasi terhadap versi WUZAPI yang dipakai — contoh di §7 masih asumsi.
+- Kontrak WUZAPI final (payload event **dan** endpoint admin/session) perlu diverifikasi terhadap versi WUZAPI yang dipakai — contoh di §7 dan asumsi yang dipakai §5 masih asumsi. Seluruh asumsi terkumpul di satu file (`infrastructure/gateways/wuzapi_gateway.py`) dan dipatok oleh `tests/unit/infrastructure/test_wuzapi_gateway.py`; verifikasi cukup mengubah dua file itu.
 - Endpoint manajemen `knowledge_documents` (CRUD + trigger re-embedding) — didetailkan saat fase RAG (13-RAG-Architecture.md).
 - Webhook signature berbasis HMAC (bukan shared secret polos) sebagai penguatan Fase 2.

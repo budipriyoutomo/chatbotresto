@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.domain.errors import (
+    AiGenerationFailed,
     DomainError,
     DomainValidationError,
     EntityNotFound,
@@ -20,6 +21,8 @@ from app.domain.errors import (
     TenantSuspended,
     TokenExpired,
     TokenInvalid,
+    WebhookInvalidSecret,
+    WhatsappGatewayUnavailable,
 )
 
 # Scope violations deliberately surface as 404 RESOURCE_NOT_FOUND so a tenant's data cannot leak.
@@ -27,6 +30,7 @@ _ERROR_MAP: dict[type[DomainError], tuple[int, str]] = {
     InvalidCredentials: (401, "AUTH_INVALID_CREDENTIALS"),
     TokenExpired: (401, "AUTH_TOKEN_EXPIRED"),
     TokenInvalid: (401, "AUTH_TOKEN_INVALID"),
+    WebhookInvalidSecret: (401, "WEBHOOK_INVALID_SECRET"),
     PermissionDenied: (403, "PERMISSION_DENIED"),
     TenantSuspended: (403, "TENANT_SUSPENDED"),
     EntityNotFound: (404, "RESOURCE_NOT_FOUND"),
@@ -34,6 +38,8 @@ _ERROR_MAP: dict[type[DomainError], tuple[int, str]] = {
     ResourceConflict: (409, "RESOURCE_CONFLICT"),
     DomainValidationError: (400, "VALIDATION_ERROR"),
     RateLimitExceeded: (429, "RATE_LIMIT_EXCEEDED"),
+    WhatsappGatewayUnavailable: (503, "WHATSAPP_GATEWAY_UNAVAILABLE"),
+    AiGenerationFailed: (503, "AI_GENERATION_FAILED"),
 }
 
 

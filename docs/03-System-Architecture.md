@@ -132,6 +132,8 @@ Topologi deployment mengikuti 09-Deployment.md: FastAPI, PostgreSQL, Redis (opsi
 - Metrik dasar: latensi end-to-end per pesan, tingkat keberhasilan panggilan AI, tingkat keberhasilan pengiriman WUZAPI, jumlah pesan per outlet.
 - Alert untuk kondisi kritis: instance WhatsApp terputus, error rate panggilan AI tinggi, database tidak terjangkau.
 
+**Status implementasi (E7-S1).** Ketiga poin di atas sudah terpasang, dengan satu batas yang harus disadari: belum ada backend metrik. Log JSON + context `tenant_id`/`outlet_id`/`conversation_id` aktif di seluruh pipeline balasan; metrik ditulis sebagai baris log terstruktur oleh `LoggingMetricsSink`; `/healthz` memeriksa DB; watchdog instance WA berjalan periodik. Daftar metrik, format barisnya, dan cara memasang alert di atasnya ada di 09-Deployment.md §6.1. Menukar sink ini dengan Prometheus/OTel adalah perubahan satu baris di composition root — tidak ada use case yang perlu disentuh, karena semuanya bicara lewat port `MetricsSink`.
+
 ## 10. Pengembangan Lanjutan (di luar MVP)
 
 - **RAG untuk knowledge_documents** — pencarian semantik lewat pgvector/Chroma untuk dokumen pengetahuan tidak terstruktur (lihat 13-RAG-Architecture.md), diintegrasikan ke Context Builder sebagai sumber tambahan di luar data terstruktur (menu/FAQ/promosi).

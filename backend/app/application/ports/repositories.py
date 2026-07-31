@@ -7,14 +7,22 @@ managed only by super_admin, so their repository is scoped at the platform level
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
 from app.domain.entities.brand import Brand
+from app.domain.entities.conversation import Conversation
+from app.domain.entities.faq import Faq
+from app.domain.entities.menu_item import MenuItem
+from app.domain.entities.message import Message
 from app.domain.entities.outlet import Outlet
+from app.domain.entities.promotion import Promotion
 from app.domain.entities.tenant import Tenant
 from app.domain.entities.user import User
+from app.domain.entities.whatsapp_instance import WhatsappInstance
 
 
 class TenantRepository(Protocol):
@@ -40,11 +48,138 @@ class OutletRepository(Protocol):
     async def get(self, tenant_id: UUID, outlet_id: UUID) -> Outlet | None: ...
     # Platform-scoped single-row lookup — used only on the super_admin path (cross-tenant role).
     async def get_by_id(self, outlet_id: UUID) -> Outlet | None: ...
-    async def get_by_slug(self, brand_id: UUID, slug: str) -> Outlet | None: ...
+    async def get_by_slug(self, tenant_id: UUID, brand_id: UUID, slug: str) -> Outlet | None:
+        """Tenant-filtered like every other read (AGENTS §7 #1): the brand already implies
+        the tenant, but the filter belongs in the signature so it cannot be forgotten by a
+        future caller that resolves the brand id some other way."""
+        ...
+
     async def list(
         self, tenant_id: UUID, brand_id: UUID | None, limit: int, offset: int
     ) -> tuple[list[Outlet], int]: ...
     async def update(self, tenant_id: UUID, outlet: Outlet) -> Outlet: ...
+
+
+@dataclass(frozen=True)
+class MenuFilters:
+    """Optional narrowing for GET /menus (07 §4) — never a substitute for the tenant scope."""
+
+    brand_id: UUID | None = None
+    outlet_id: UUID | None = None
+    category: str | None = None
+    is_available: bool | None = None
+    search: str | None = None
+
+
+@dataclass(frozen=True)
+class FaqFilters:
+    brand_id: UUID | None = None
+    outlet_id: UUID | None = None
+    is_active: bool | None = None
+
+
+@dataclass(frozen=True)
+class PromotionFilters:
+    """``active`` is evaluated against ``running_at``, which the use case fills from the Clock.
+
+    Both promo bounds are absolute instants (TIMESTAMPTZ), so no timezone conversion belongs
+    here; the outlet timezone only governs how an operator's local input was stored (07 §4).
+    """
+
+    brand_id: UUID | None = None
+    outlet_id: UUID | None = None
+    active: bool | None = None
+    running_at: datetime | None = None
+
+
+class MenuRepository(Protocol):
+    async def add(self, item: MenuItem) -> MenuItem: ...
+    async def get(self, tenant_id: UUID, menu_id: UUID) -> MenuItem | None: ...
+    # Platform-scoped single-row lookup — used only on the super_admin path (cross-tenant role).
+    async def get_by_id(self, menu_id: UUID) -> MenuItem | None: ...
+    async def list(
+        self, tenant_id: UUID, filters: MenuFilters, limit: int, offset: int
+    ) -> tuple[list[MenuItem], int]: ...
+    # Context Builder (E5-S1): brand defaults + this outlet's own rows, unpaged. Override
+    # resolution happens in the domain afterwards (14 §5) — the query returns both versions.
+    async def list_for_outlet(
+        self, tenant_id: UUID, brand_id: UUID, outlet_id: UUID
+    ) -> Sequence[MenuItem]: ...
+    async def update(self, tenant_id: UUID, item: MenuItem) -> MenuItem: ...
+
+
+class FaqRepository(Protocol):
+    async def add(self, faq: Faq) -> Faq: ...
+    async def get(self, tenant_id: UUID, faq_id: UUID) -> Faq | None: ...
+    async def get_by_id(self, faq_id: UUID) -> Faq | None: ...
+    async def list(
+        self, tenant_id: UUID, filters: FaqFilters, limit: int, offset: int
+    ) -> tuple[list[Faq], int]: ...
+    async def list_for_outlet(
+        self, tenant_id: UUID, brand_id: UUID, outlet_id: UUID
+    ) -> Sequence[Faq]: ...
+    async def update(self, tenant_id: UUID, faq: Faq) -> Faq: ...
+
+
+class PromotionRepository(Protocol):
+    async def add(self, promotion: Promotion) -> Promotion: ...
+    async def get(self, tenant_id: UUID, promotion_id: UUID) -> Promotion | None: ...
+    async def get_by_id(self, promotion_id: UUID) -> Promotion | None: ...
+    async def list(
+        self, tenant_id: UUID, filters: PromotionFilters, limit: int, offset: int
+    ) -> tuple[list[Promotion], int]: ...
+    async def list_for_outlet(
+        self, tenant_id: UUID, brand_id: UUID, outlet_id: UUID
+    ) -> Sequence[Promotion]: ...
+    async def update(self, tenant_id: UUID, promotion: Promotion) -> Promotion: ...
+
+
+class WhatsappInstanceRepository(Protocol):
+    async def add(self, instance: WhatsappInstance) -> WhatsappInstance: ...
+    async def get(self, tenant_id: UUID, instance_id: UUID) -> WhatsappInstance | None: ...
+    # Platform-scoped single-row lookup — used only on the super_admin path (cross-tenant role).
+    async def get_by_id(self, instance_id: UUID) -> WhatsappInstance | None: ...
+    # Uniqueness guards for the 1 outlet : 1 number rule (06 §3.5). Both columns are globally
+    # unique, so these two lookups are deliberately unscoped: a duplicate must be reported as a
+    # conflict rather than blow up on the DB constraint. get_by_phone_number is also the entry
+    # point of the Tenant Resolver on inbound messages (E6-S3).
+    async def get_by_outlet(self, outlet_id: UUID) -> WhatsappInstance | None: ...
+    async def get_by_phone_number(self, phone_number: str) -> WhatsappInstance | None: ...
+    # Resolver entry point for inbound webhooks: the instance id in the payload identifies the
+    # instance whose per-instance secret must match. Unscoped by design (no tenant context yet).
+    async def get_by_wuzapi_instance_id(
+        self, wuzapi_instance_id: str
+    ) -> WhatsappInstance | None: ...
+    async def list(
+        self, tenant_id: UUID, outlet_id: UUID | None, limit: int, offset: int
+    ) -> tuple[list[WhatsappInstance], int]: ...
+    # Platform-wide monitoring (E6-S5): instances not connected whose last successful connection
+    # is older than the cutoff (or never connected). Cross-tenant by design — ops-facing.
+    # Sequence, not list: `list` is shadowed by the paging method above inside this class body.
+    async def list_disconnected_before(self, cutoff: datetime) -> Sequence[WhatsappInstance]: ...
+    async def update(self, tenant_id: UUID, instance: WhatsappInstance) -> WhatsappInstance: ...
+    async def delete(self, tenant_id: UUID, instance_id: UUID) -> None: ...
+
+
+class ConversationRepository(Protocol):
+    async def add(self, conversation: Conversation) -> Conversation: ...
+    async def get(self, tenant_id: UUID, conversation_id: UUID) -> Conversation | None: ...
+    # Find-or-create key of every inbound message; UNIQUE (outlet_id, customer_phone) (06 §3.10).
+    async def get_by_outlet_and_phone(
+        self, tenant_id: UUID, outlet_id: UUID, customer_phone: str
+    ) -> Conversation | None: ...
+    async def update(self, tenant_id: UUID, conversation: Conversation) -> Conversation: ...
+
+
+class MessageRepository(Protocol):
+    async def add(self, message: Message) -> Message: ...
+    # Webhook idempotency guard. wa_message_id is globally UNIQUE (06 §3.11), so this lookup is
+    # deliberately unscoped — a duplicate must be caught regardless of tenant.
+    async def exists_by_wa_message_id(self, wa_message_id: str) -> bool: ...
+    # AI history window (E5-S2): the last `limit` messages of one conversation, oldest first.
+    async def list_recent(
+        self, tenant_id: UUID, conversation_id: UUID, limit: int
+    ) -> Sequence[Message]: ...
 
 
 class UserRepository(Protocol):

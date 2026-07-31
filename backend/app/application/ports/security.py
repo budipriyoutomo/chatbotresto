@@ -38,6 +38,12 @@ class TokenService(Protocol):
     def decode_refresh(self, token: str) -> TokenClaims: ...
 
 
+class SecretGenerator(Protocol):
+    def generate(self) -> str:
+        """Return a fresh cryptographically random secret (e.g. a webhook secret)."""
+        ...
+
+
 class LoginThrottle(Protocol):
     def check(self, key: str) -> None:
         """Raise RateLimitExceeded if the key is currently locked out."""

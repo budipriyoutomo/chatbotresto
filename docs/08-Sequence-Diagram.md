@@ -71,6 +71,10 @@ sequenceDiagram
 
 Pesan fallback dikirim dalam bahasa terakhir yang terdeteksi di percakapan (`conversations.detected_language`), default Bahasa Indonesia.
 
+**Catatan implementasi (E5-S5).** Retry ada di `GenerateAiReply`: panggilan `AiGateway.complete()` diulang maksimal 2x dengan backoff eksponensial (0.5s lalu 1s) — bentuk yang sama dengan retry kirim WUZAPI di `SendWhatsappReply` (E6-S4). Balasan kosong dari model diperlakukan sebagai kegagalan dan ikut di-retry; sebaliknya `EntityNotFound` (outlet tidak ada) **tidak** di-retry karena deterministik, jadi pelanggan tidak menunggu sia-sia. Prompt disusun sekali sebelum loop, sehingga tiap percobaan mengirim isi yang identik.
+
+Teks fallback ada di `domain/services/fallback_message.py` — satu entri per bahasa yang bisa dihasilkan `detect_language()` (id, en, ja, ko, zh, th, ar, ru); kode di luar daftar jatuh ke Bahasa Indonesia. Setelah retry habis, counter `ai_failure` dinaikkan lewat port `MetricsSink` (`application/ports/metrics.py`) dengan tag `tenant_id`, `outlet_id`, dan `reason` — hanya identifier, tidak pernah isi pesan atau token (AGENTS.md §7 #6). `reason` membedakan `AiGenerationFailed`, `EntityNotFound`, dan `AiGatewayNotConfigured` (deployment tanpa OpenRouter, dihitung di seri yang sama supaya salah konfigurasi tidak tak terlihat). Sink sementara menulis baris log `metric=ai_failure value=1 ...`; transport metrik sungguhan menyusul di E7-S1.
+
 ## 3. Alur Pairing Nomor WhatsApp Outlet
 
 ```mermaid
@@ -97,6 +101,8 @@ sequenceDiagram
     A->>API: GET /whatsapp-instances/{id}/status
     API-->>A: {"status": "connected"}
 ```
+
+**Catatan implementasi (E6-S1).** Jalur webhook `connected` (langkah 11–12) baru aktif setelah E6-S2; sampai itu `GET /status` menanyakan WUZAPI langsung dan menyimpan hasilnya bila berubah, sehingga status tetap akurat tanpa webhook. `webhook_secret` digenerate server saat create dan langsung didaftarkan ke WUZAPI bersama `PUBLIC_BASE_URL` + `/api/v1/webhooks/wuzapi`, supaya instance sudah siap menerima event begitu E6-S2 mendarat.
 
 ## 4. Alur Admin: Update Data → Jawaban AI Berubah
 

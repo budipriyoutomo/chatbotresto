@@ -35,6 +35,8 @@
 - Piramida test mengikuti 04-Clean-Architecture.md §6: terbanyak di domain/application (unit, tanpa I/O), lalu integration, lalu API e2e.
 - **Setiap use case baru wajib punya test** sebelum PR di-merge. Setiap bug fix wajib disertai test regresi yang gagal sebelum fix.
 - Test isolasi multi-tenant adalah **wajib** untuk setiap repository baru: minimal satu test yang membuktikan data tenant A tidak terbaca oleh scope tenant B.
+- Selain test per-repository itu, ada **sapuan menyeluruh** di `backend/tests/api/test_tenant_isolation.py` (Sprint 4): satu tabel yang menyebut setiap resource ber-scope tenant, dan untuk masing-masing membuktikan GET/PATCH/DELETE id tenant lain → 404, endpoint list tidak membocorkan baris tenant lain, filter/pencarian tidak bisa diarahkan lintas tenant, dan child tidak bisa dilekatkan ke induk tenant lain. **Resource baru wajib ditambahkan ke tabel itu** — kalau tidak, resource yang lupa difilter akan lolos hanya karena tak ada yang menulis testnya.
+- Pengecualian yang disengaja: `UserRepository.get()` tidak menerima `tenant_id`. Lookup inilah yang **menetapkan** tenant untuk sebuah request (dan SUPER_ADMIN tidak punya tenant untuk difilter), jadi id-nya selalu datang dari JWT bertanda tangan, tidak pernah dari URL. Dipatok oleh test di `tests/integration/test_repositories.py`.
 - Coverage bukan target angka buta, tapi CI menampilkan laporan; penurunan drastis harus dijelaskan di PR.
 
 ## 6. Error Handling & Logging

@@ -73,8 +73,9 @@ class SqlAlchemyOutletRepository:
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_entity(model) if model is not None else None
 
-    async def get_by_slug(self, brand_id: UUID, slug: str) -> Outlet | None:
+    async def get_by_slug(self, tenant_id: UUID, brand_id: UUID, slug: str) -> Outlet | None:
         stmt = select(OutletModel).where(
+            OutletModel.tenant_id == tenant_id,
             OutletModel.brand_id == brand_id,
             OutletModel.slug == slug,
             OutletModel.deleted_at.is_(None),

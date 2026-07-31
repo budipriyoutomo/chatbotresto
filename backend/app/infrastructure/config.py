@@ -24,11 +24,34 @@ class Settings(BaseSettings):
     login_max_failures: int = 5
     login_window_seconds: int = 900
 
-    # External services — not exercised until Sprint 2/3; optional so the app boots without them.
+    # Reply throttle (07 §8, E6-S6): max AI/echo replies per customer number per window.
+    reply_throttle_max: int = 5
+    reply_throttle_window_seconds: int = 60
+    # Webhook throttle (07 §8): max inbound events per instance per window. Sized per outlet,
+    # not per customer, so the default is well above a busy outlet's normal traffic — it is a
+    # flood brake, not a business rule.
+    webhook_throttle_max: int = 60
+    webhook_throttle_window_seconds: int = 60
+    # Observability (E7-S1, 03 §9 / 09 §6). JSON logs are for shippers; developers reading a
+    # terminal set LOG_FORMAT=text.
+    log_level: str = "INFO"
+    log_format: str = "json"
+    # How often the watchdog re-checks for disconnected WhatsApp instances, and how long a
+    # disconnection has to last before it counts (09 §6 says 5 minutes).
+    stale_instance_check_interval_seconds: int = 60
+    stale_instance_threshold_seconds: int = 300
+
+    # Public origin of this API — WUZAPI must be able to reach {public_base_url}/api/v1/webhooks/…
+    public_base_url: str = "http://localhost:8000"
+
+    # External services — optional so the app boots without them; the reply pipeline then
+    # answers with the fallback text instead of a generated one (E5-S2).
     openrouter_api_key: str = ""
-    openrouter_default_model: str = ""
+    openrouter_default_model: str = ""  # swap models here, never in code (AGENTS.md §10 #2)
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
     wuzapi_base_url: str = ""
     wuzapi_admin_token: str = ""
+    # urlsafe base64 32-byte Fernet key; encrypts whatsapp_instances.wuzapi_token at rest (03 §8).
     encryption_key: str = ""
 
 

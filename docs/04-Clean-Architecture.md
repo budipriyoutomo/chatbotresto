@@ -46,8 +46,8 @@ Dokumen ini mendefinisikan struktur kode aplikasi FastAPI: empat lapisan Clean A
 
 ### 3.3 Infrastructure
 
-- **Repositories:** implementasi SQLAlchemy 2.0 async atas port repository; mapping ORM model ↔ domain entity di sini.
-- **Gateways:** `WuzapiClient` (implementasi `WhatsappGateway`), `OpenRouterClient` (implementasi `AiGateway`) — httpx async, retry/backoff, timeout.
+- **Repositories:** implementasi SQLAlchemy 2.0 async atas port repository; mapping ORM model ↔ domain entity di sini. **Enkripsi secret at-rest juga di sini** (mis. `whatsapp_instances.wuzapi_token`): entity membawa plaintext, repository yang membungkus/membuka lewat `Cipher` — use case tidak pernah tahu soal enkripsi.
+- **Gateways:** `WuzapiGateway` (implementasi `WhatsappGateway`), `OpenRouterClient` (implementasi `AiGateway`) — httpx async, retry/backoff, timeout. Kegagalan transport/non-2xx dinormalisasi jadi domain error (mis. `WhatsappGatewayUnavailable`) supaya exception httpx tidak bocor ke lapisan atas.
 - **Config:** pydantic-settings membaca environment variable.
 - **Cache/queue Redis** (opsional MVP).
 
@@ -64,17 +64,28 @@ Struktur di bawah berada di dalam folder `backend/` pada monorepo (layout root r
 ```
 app/
 ├── domain/
-│   ├── entities/          # tenant.py, brand.py, outlet.py, menu_item.py, ...
-│   ├── value_objects/     # phone_number.py, money.py, opening_hours.py, role.py
+│   ├── entities/          # tenant.py, brand.py, outlet.py, whatsapp_instance.py,
+│   │                      # conversation.py, message.py, menu_item.py, faq.py,
+│   │                      # promotion.py, ...
+│   ├── value_objects/     # phone_number.py, opening_hours.py, role.py, money.py,
+│   │                      # whatsapp_status.py, message_direction.py
+│   ├── services/          # catalog_resolution.py (override brand→outlet, 14 §5),
+│   │                      # language_detection.py (E5-S3),
+│   │                      # fallback_message.py (teks fallback per bahasa, 08 §2),
+│   │                      # prompt_safety.py (netralisasi pagar & batas blok, 12 §1.5)
 │   └── errors.py          # EntityNotFound, ScopeViolation, DomainValidationError
 ├── application/
 │   ├── use_cases/
-│   │   ├── messaging/     # handle_incoming_message.py, generate_ai_reply.py
-│   │   ├── catalog/       # create_menu_item.py, update_faq.py, ...
+│   │   ├── messaging/     # handle_incoming_message.py, send_reply.py,
+│   │   │                  # build_outlet_context.py (blok DATA OUTLET, 12 §2.2),
+│   │   │                  # build_prompt.py (prompt v1), generate_reply.py
+│   │   ├── catalog/       # menus.py, faqs.py, promotions.py (CRUD), scope.py (helper
+│   │   │                  # permission + scope parent brand/outlet)
 │   │   ├── identity/      # authenticate_user.py, refresh_token.py, get_current_user.py
 │   │   ├── organization/  # tenants.py, brands.py, outlets.py (CRUD hierarki)
-│   │   └── whatsapp/      # pair_instance.py, ...
-│   ├── ports/             # repositories.py, gateways.py, security.py, clock.py (Protocols)
+│   │   └── whatsapp/      # instances.py (register/pair/status/list/delete), monitoring.py
+│   ├── ports/             # repositories.py, whatsapp.py, ai.py, security.py, clock.py,
+│   │                      # metrics.py (MetricsSink + nama counter) (Protocols)
 │   └── context.py         # RequestContext (user, tenant_id, scope)
 ├── infrastructure/
 │   ├── db/
@@ -82,13 +93,21 @@ app/
 │   │   ├── repositories/  # implementasi ports
 │   │   ├── migrations/    # Alembic
 │   │   └── seed.py        # data demo (05 §7)
-│   ├── gateways/          # wuzapi_client.py, openrouter_client.py
-│   ├── security/          # password_hasher.py (argon2), token_service.py (JWT), login_throttle.py
+│   ├── gateways/          # wuzapi_gateway.py, openrouter_client.py (model dari env)
+│   ├── messaging/         # reply_dispatcher.py (background task, session sendiri),
+│   │                      # throttle.py (fixed-window; dipakai cap balasan per pelanggan
+│   │                      # sekaligus cap webhook per instance)
+│   ├── security/          # password_hasher.py (argon2), token_service.py (JWT), login_throttle.py,
+│   │                      # cipher.py (Fernet, enkripsi secret at-rest), secret_generator.py
+│   ├── observability/     # metrics.py (LoggingMetricsSink — counter & measurement jadi
+│   │                      # baris log), logging.py (JSON + context tenant/outlet lewat
+│   │                      # contextvars), stale_instance_monitor.py (watchdog periodik E6-S5)
 │   ├── cache/             # redis (opsional)
 │   ├── clock.py           # SystemClock
 │   └── config.py
 ├── api/
-│   ├── routers/           # auth.py, menus.py, webhooks.py, ...
+│   ├── routers/           # auth.py, tenants.py, brands.py, outlets.py, menus.py,
+│   │                      # faqs.py, promotions.py, whatsapp_instances.py, webhooks.py
 │   ├── schemas/           # Pydantic request/response
 │   ├── deps.py            # DI: current_user, request_context, use cases
 │   └── errors.py          # exception handlers

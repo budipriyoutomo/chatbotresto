@@ -49,3 +49,17 @@ async def db_session(postgres_url: str) -> AsyncIterator[object]:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
         await engine.dispose()
+
+
+@pytest.fixture
+async def db_session_factory(postgres_url: str) -> AsyncIterator[object]:
+    """Session *factory* for components that open their own session (e.g. background tasks)."""
+    engine = create_async_engine(postgres_url)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    try:
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+        await engine.dispose()

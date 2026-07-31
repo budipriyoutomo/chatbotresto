@@ -64,7 +64,7 @@ class CreateOutlet:
         validate_slug(data.slug)
         validate_timezone(data.timezone)
         hours = OpeningHours.from_dict(data.opening_hours).to_dict()
-        if await self._outlets.get_by_slug(brand.id, data.slug) is not None:
+        if await self._outlets.get_by_slug(brand.tenant_id, brand.id, data.slug) is not None:
             raise ResourceConflict(f"outlet slug already exists in brand: {data.slug}")
         now = self._clock.now()
         outlet = Outlet(
@@ -128,7 +128,8 @@ class UpdateOutlet:
         outlet = await _load_scoped_outlet(self._outlets, ctx, outlet_id)
         if changes.slug is not None and changes.slug != outlet.slug:
             validate_slug(changes.slug)
-            if await self._outlets.get_by_slug(outlet.brand_id, changes.slug) is not None:
+            clash = await self._outlets.get_by_slug(outlet.tenant_id, outlet.brand_id, changes.slug)
+            if clash is not None:
                 raise ResourceConflict(f"outlet slug already exists: {changes.slug}")
             outlet.slug = changes.slug
         if changes.timezone is not None:

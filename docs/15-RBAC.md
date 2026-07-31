@@ -52,6 +52,7 @@ Keputusan yang perlu digarisbawahi:
 - Penegakan di use case/repository, bukan hanya dekorator router — endpoint baru yang lupa dekorator tidak boleh otomatis terbuka.
 - Fase MVP: cukup `super_admin` + `tenant_admin` yang aktif dipakai (07-API-Specification.md §2); BM/OM sudah ada di skema tapi UI/alurnya menyusul Fase 2.
 - Status implementasi Sprint 1: pada endpoint tenant/brand/outlet, peran BM/OM masih ditolak **403** (belum ada penyaringan per-assignment). Hak baca ber-scope (`R*`) untuk BM/OM di tabel §2 dikerjakan bersama E2-S5 di Sprint 5 — matriks di atas tetap jadi target, bukan cerminan kode saat ini.
+- Status implementasi Sprint 3 (katalog `/menus`, `/faqs`, `/promotions`): aksi tulis hanya SA/TA (`Role.can_manage_catalog()`), BM/OM → **403**; aksi baca terbuka untuk semua peran tapi ter-scope ke tenant token (belum disaring per assignment brand/outlet). Hak `CRUD*` BM dan `CRUD*` OM atas baris outlet-nya menyusul di E3-S4 (Sprint 5) — pelebarannya cukup mengubah predikat `can_manage_catalog()` plus penyaringan assignment.
 
 ## 4. Audit
 

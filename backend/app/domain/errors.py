@@ -47,3 +47,23 @@ class RateLimitExceeded(DomainError):
 
 class TenantSuspended(DomainError):
     """The caller's tenant is suspended; access is denied (maps to 403)."""
+
+
+class AiGenerationFailed(DomainError):
+    """The AI provider timed out, errored, or returned an unusable answer (maps to 503).
+
+    Never reaches the customer as-is: the reply pipeline answers with a fallback message
+    instead, because a failed generation must not leave a customer unanswered (AGENTS.md §10).
+    """
+
+
+class WhatsappGatewayUnavailable(DomainError):
+    """WUZAPI could not be reached or refused the request (maps to 503, AGENTS.md §4)."""
+
+
+class WebhookInvalidSecret(DomainError):
+    """An incoming webhook carried a missing/wrong per-instance secret (maps to 401).
+
+    Unknown instances raise this too, so the response cannot be used to probe which instance
+    ids exist (07-API-Specification.md §7).
+    """
