@@ -16,7 +16,7 @@ from app.application.ports.repositories import (
     PromotionRepository,
 )
 from app.application.use_cases.catalog.scope import (
-    require_catalog_writer,
+    require_catalog_write,
     resolve_catalog_parent,
     resolve_list_scope,
 )
@@ -73,10 +73,10 @@ class CreatePromotion:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, data: NewPromotion) -> Promotion:
-        require_catalog_writer(ctx)
         parent = await resolve_catalog_parent(
             self._brands, self._outlets, ctx, data.brand_id, data.outlet_id
         )
+        require_catalog_write(ctx, parent.brand_id, parent.outlet_id)
         _validate_window(data.starts_at, data.ends_at)
         now = self._clock.now()
         promotion = Promotion(
@@ -133,8 +133,8 @@ class UpdatePromotion:
     async def execute(
         self, ctx: RequestContext, promotion_id: UUID, changes: PromotionChanges
     ) -> Promotion:
-        require_catalog_writer(ctx)
         promotion = await _load_scoped(self._promotions, ctx, promotion_id)
+        require_catalog_write(ctx, promotion.brand_id, promotion.outlet_id)
         starts_at = changes.starts_at if changes.starts_at is not None else promotion.starts_at
         ends_at = changes.ends_at if changes.ends_at is not None else promotion.ends_at
         _validate_window(starts_at, ends_at)
@@ -158,8 +158,8 @@ class DeletePromotion:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, promotion_id: UUID) -> None:
-        require_catalog_writer(ctx)
         promotion = await _load_scoped(self._promotions, ctx, promotion_id)
+        require_catalog_write(ctx, promotion.brand_id, promotion.outlet_id)
         now = self._clock.now()
         promotion.deleted_at = now
         promotion.updated_at = now

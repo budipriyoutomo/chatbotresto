@@ -16,6 +16,7 @@ from app.domain.errors import (
     ResourceConflict,
     ScopeViolation,
 )
+from app.domain.value_objects.role import Role
 from app.domain.value_objects.slug import validate_slug
 
 BRAND_STATUSES = frozenset({"active", "suspended"})
@@ -84,8 +85,14 @@ class ListBrands:
     async def execute(
         self, ctx: RequestContext, tenant_id: UUID | None, page: int, per_page: int
     ) -> tuple[list[Brand], int]:
+        _require_brand_reader(ctx)
         scope = _resolve_list_tenant(ctx, tenant_id)
-        return await self._brands.list(scope, limit=per_page, offset=(page - 1) * per_page)
+        return await self._brands.list(
+            scope,
+            limit=per_page,
+            offset=(page - 1) * per_page,
+            only_ids=_visible_brand_ids(ctx),
+        )
 
 
 class GetBrand:
@@ -93,6 +100,7 @@ class GetBrand:
         self._brands = brands
 
     async def execute(self, ctx: RequestContext, brand_id: UUID) -> Brand:
+        _require_brand_reader(ctx)
         return await _load_scoped_brand(self._brands, ctx, brand_id)
 
 
@@ -147,6 +155,21 @@ def _resolve_list_tenant(ctx: RequestContext, requested: UUID | None) -> UUID:
     return ctx.require_tenant_id()
 
 
+def _require_brand_reader(ctx: RequestContext) -> None:
+    """15 §2: an outlet_manager works below brand level and has no brand access at all.
+
+    A flat 403 here leaks nothing — it is a statement about the role, not about which brands
+    happen to exist.
+    """
+    if not ctx.role.can_read_brands():
+        raise PermissionDenied("role cannot read brands")
+
+
+def _visible_brand_ids(ctx: RequestContext) -> frozenset[UUID] | None:
+    """None = every brand in the tenant; a set = only these (E2-S5, 15 §2 "R*")."""
+    return ctx.brand_ids if ctx.role is Role.BRAND_MANAGER else None
+
+
 async def _load_scoped_brand(brands: BrandRepository, ctx: RequestContext, brand_id: UUID) -> Brand:
     if ctx.is_super_admin:
         brand = await brands.get_by_id(brand_id)
@@ -154,5 +177,8 @@ async def _load_scoped_brand(brands: BrandRepository, ctx: RequestContext, brand
         brand = await brands.get(ctx.require_tenant_id(), brand_id)
     if brand is None:
         # Missing or out-of-scope both surface as 404 so tenant existence never leaks.
+        raise EntityNotFound("brand not found")
+    if ctx.role is Role.BRAND_MANAGER and brand.id not in ctx.brand_ids:
+        # Inside the tenant but outside the assignment: still 404, never 403 (07 §1).
         raise EntityNotFound("brand not found")
     return brand

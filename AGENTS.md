@@ -22,7 +22,7 @@ ai-chatbot-restaurant/
 │   ├── skills/            → skill terpasang untuk Claude Code (sinkron dari .agents/skills)
 │   └── settings.local.json → konfigurasi lokal (tidak di-commit)
 ├── backend/               → FastAPI (Python 3.12+, Clean Architecture — lihat §9)
-├── frontend/              → Next.js dashboard (menyusul Sprint 6 — lihat docs/16-Roadmap.md)
+├── frontend/              → Next.js dashboard operator (Sprint 6 — struktur di 04 §4.1)
 ├── docs/                  → dokumen 01–17 (sumber kebenaran produk & teknis)
 ├── .claudeignore
 ├── .gitignore
@@ -198,6 +198,10 @@ LOG_LEVEL=INFO                       # observability E7-S1 (03 §9, 09 §6)
 LOG_FORMAT=json                      # json untuk log shipper; text untuk dev
 STALE_INSTANCE_CHECK_INTERVAL_SECONDS=60
 STALE_INSTANCE_THRESHOLD_SECONDS=300 # disconnected lebih lama dari ini → alert
+
+CONVERSATION_RETENTION_DAYS=180      # retensi data pelanggan (PRD §12): anonimkan, jangan hapus
+RETENTION_CHECK_INTERVAL_SECONDS=3600
+RETENTION_BATCH_SIZE=500
 
 PUBLIC_BASE_URL=https://api.example.com  # origin publik API; dasar URL webhook ke WUZAPI
 

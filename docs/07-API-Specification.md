@@ -82,7 +82,9 @@ Legenda peran: **SA** = Super Admin, **TA** = Tenant Admin, **BM** = Brand Manag
 | Conversations | R /conversations, /messages | ✓ | ✓ | R* | R* |
 | Webhook | POST /webhooks/wuzapi | (secret) | | | |
 
-Fase MVP (lihat 02-PRD.md §5.1): Auth, Webhook, WA Instances, dan CRUD Menu/FAQ/Promotion minimal sudah harus ada (boleh tanpa UI). RBAC granular BM/OM boleh menyusul di Fase 2 — MVP cukup SA/TA.
+Fase MVP (lihat 02-PRD.md §5.1): Auth, Webhook, WA Instances, dan CRUD Menu/FAQ/Promotion minimal sudah harus ada (boleh tanpa UI).
+
+**Sejak Sprint 5 matriks ini ditegakkan penuh untuk keempat peran** (E2-S5, E3-S4) — bukan lagi "SA/TA saja, BM/OM 403". Penyaringan per-assignment dan pembagian 403-vs-404 dijelaskan di 15-RBAC.md §3.1–3.2. Ringkasnya: peran yang salah untuk *jenis* aksi → 403; peran yang benar tapi baris di luar assignment → **404**.
 
 ## 3. Auth
 
@@ -150,8 +152,8 @@ Catatan per resource (di luar pola umum):
 - **outlets** — menyertakan `opening_hours` (JSONB per hari) dan `timezone`; validasi format jam di Application Layer. Body create **tidak** memuat `tenant_id`: tenant diturunkan dari `brand_id` (brand di luar scope → 404). `slug` unik per brand.
 
 **Scope pada endpoint list.** Karena repository selalu menuntut scope eksplisit (14-Multi-Tenant-Design.md §3), `GET /brands`, `GET /outlets`, `GET /menus`, `GET /faqs`, dan `GET /promotions` memakai `?tenant_id=` sebagai berikut: untuk SA parameter ini **wajib** (tanpa itu → 400 `VALIDATION_ERROR`), sedangkan untuk peran lain parameter diabaikan dan scope diambil dari token. `GET /outlets` juga menerima `?brand_id=` sebagai filter tambahan.
-- **users** — create menyertakan `role` dan (untuk BM/OM) daftar `brand_ids`/`outlet_ids` assignment; password minimal 12 karakter; TA tidak bisa membuat SA.
-- **menus/faqs/promotions** — `outlet_id: null` berarti berlaku semua outlet brand; baris ber-`outlet_id` adalah override lokal (lihat 06-ERD.md §3.6). OM hanya boleh membuat baris dengan `outlet_id` = outlet miliknya. Body create **tidak** memuat `tenant_id`: tenant diturunkan dari `brand_id` (brand di luar scope → 404). Bila `outlet_id` diisi, outlet wajib milik `brand_id` yang sama — beda brand → 400 `VALIDATION_ERROR`, outlet di luar scope tenant → 404. Status implementasi MVP: tulis (POST/PATCH/DELETE) hanya SA/TA, BM/OM → 403; baca terbuka untuk semua peran dalam tenant-nya (15-RBAC.md §3).
+- **users** — create menyertakan `role` dan (untuk BM/OM) daftar `brand_ids`/`outlet_ids` assignment; password minimal 12 karakter; TA tidak bisa membuat SA (→ 403). `tenant_id` di body hanya dihormati untuk pemanggil SA — TA selalu membuat ke dalam tenant-nya sendiri dan nilai di body **diabaikan**, bukan ditolak (menolaknya justru mengundang penebakan tenant mana yang ada). Assignment yang menunjuk brand/outlet di luar tenant → 404; assignment yang tak cocok dengan perannya (mis. `brand_ids` untuk OM) → 400. Email unik global → 409. Delete bersifat soft. Response **tidak pernah** memuat `password` maupun `password_hash`.
+- **menus/faqs/promotions** — `outlet_id: null` berarti berlaku semua outlet brand; baris ber-`outlet_id` adalah override lokal (lihat 06-ERD.md §3.6). OM hanya boleh membuat baris dengan `outlet_id` = outlet miliknya. Body create **tidak** memuat `tenant_id`: tenant diturunkan dari `brand_id` (brand di luar scope → 404). Bila `outlet_id` diisi, outlet wajib milik `brand_id` yang sama — beda brand → 400 `VALIDATION_ERROR`, outlet di luar scope tenant → 404. Sejak E3-S4 hak tulis mengikuti **level baris**: baris brand (`outlet_id: null`) boleh ditulis SA/TA/BM (BM hanya brand yang di-assign), OM hanya boleh membacanya → 403 bila mencoba menulis. Baris outlet boleh ditulis SA/TA, BM untuk outlet brand-nya, dan OM untuk outlet-nya sendiri. Di dalam tenant tapi di luar assignment → 404 (15-RBAC.md §3.2).
 - **menus** — `price` dikembalikan sebagai string 2 desimal (`"24000.00"`) mengikuti `NUMERIC(12,2)`; input menerima string atau angka. Nilai negatif, lebih dari 2 desimal, atau `currency` selain 3 huruf → 400 `VALIDATION_ERROR`. Filter list: `brand_id`, `outlet_id`, `category`, `is_available`, `q` (cocok pada `name`, wildcard `%`/`_` di-escape). Urutan: `name` A→Z.
 - **faqs** — filter `brand_id`, `outlet_id`, `is_active`; urutan `sort_order` lalu `created_at`.
 - **promotions** — validasi `starts_at < ends_at` dan keduanya wajib menyertakan offset timezone (datetime naive → 400). List mendukung `?active=true` = promo yang sedang berjalan saat request (`is_active` ∧ `starts_at ≤ now` ∧ (`ends_at` NULL ∨ `ends_at ≥ now`)); `?active=false` = kebalikannya. Karena kedua batas disimpan TIMESTAMPTZ (instan absolut), evaluasi tidak bergantung timezone outlet — timezone outlet hanya menentukan konversi saat operator memasukkan jam lokal. Urutan: `starts_at` terbaru dulu.
@@ -206,7 +208,43 @@ Catatan per resource (di luar pola umum):
 | GET /conversations/{id} | Detail + info pelanggan |
 | GET /conversations/{id}/messages?page= | Riwayat pesan (inbound/outbound) |
 
-Percakapan bersifat read-only lewat API ini di MVP; kirim pesan manual/handoff adalah fitur Fase 3 (lihat 02-PRD.md F13).
+Percakapan bersifat read-only lewat API ini di MVP; kirim pesan manual/handoff adalah fitur Fase 3 (lihat 02-PRD.md F13). Tidak ada use case tulis sama sekali di lapisan application untuk resource ini — bukan sekadar endpoint yang belum dipasang.
+
+**Status implementasi (E4-S2).** `GET /conversations` menerima `?outlet_id=`, `?status=`, `?q=` (cocok pada nomor atau nama pelanggan — **bukan** isi pesan, lihat pertimbangan privasi 15 §5; wildcard `%`/`_` di-escape), plus paging `?page=`/`?per_page=`. Urutan `last_message_at` terbaru dulu. `GET /conversations/{id}/messages` dipaging dan diurutkan **terlama dulu** — transkrip dibaca maju, kebalikan dari daftar thread.
+
+Scope: SA wajib menyebut `?tenant_id=` untuk list, tetapi tidak bisa membaca satu thread lintas tenant (→ 400) — membaca isi percakapan pelanggan adalah aksi yang harus berlangsung di dalam satu tenant. BM melihat thread dari outlet-outlet brand yang di-assign; assignment brand di-resolve jadi daftar outlet per request, sehingga mencabut brand langsung mempersempit hasil request berikutnya. OM hanya outlet-nya sendiri. Di dalam tenant tapi di luar assignment → 404.
+
+## 6a. Analytics (read-only, E7-S6)
+
+| Method & path | Fungsi |
+|---|---|
+| GET /analytics/outlets?tenant_id=&starts_at=&ends_at= | Agregat per outlet dalam rentang waktu |
+| GET /analytics/daily?tenant_id=&outlet_id=&starts_at=&ends_at= | Deret harian |
+
+```json
+// Response 200 — GET /analytics/outlets
+{
+  "data": [
+    {
+      "outlet_id": "…", "conversations": 5,
+      "inbound_messages": 20, "outbound_messages": 20,
+      "fallback_replies": 2, "fallback_rate": 0.1,
+      "unknown_replies": 4, "unknown_rate": 0.2,
+      "ai_latency_ms_avg": 900, "ai_latency_ms_p95": 1800
+    }
+  ],
+  "meta": { "starts_at": "…", "ends_at": "…", "unknown_rate_is_approximate": true }
+}
+```
+
+**Dua angka berbeda, dan hanya satu yang pasti:**
+
+- `fallback_replies` — pipeline **tidak mendapat jawaban sama sekali** (AI mati, tak dikonfigurasi, atau balasan kosong) lalu mengirim teks fallback. Diukur persis dari `messages.ai_model IS NULL` (E4-S3).
+- `unknown_replies` — model **menjawab**, tapi menolak mengarang karena datanya tak ada (aturan 2 prompt, 12 §2.1). Dibaca dari `messages.declined_to_answer`, yang ditulis sekali saat balasan dibuat (migrasi 0002) — bukan dipulihkan dari teks saat query jalan. `meta.unknown_rate_is_approximate` **tetap `true`**: yang membaik adalah stabilitasnya antar periode, bukan ketepatan penilainya, yang masih heuristik kata. Penjelasan penuh di 12 §5.
+
+Rasio selalu dikirim bersama pencacahnya: `10%` sendirian menyembunyikan apakah sampelnya 20 balasan atau 2.
+
+**Rentang waktu.** Default 30 hari terakhir; wajib tz-aware (naive → 400, karena akan dibaca sebagai waktu server dan menggeser semua hitungan); maksimal 366 hari (tanpa batas, satu tahun nyasar di kotak tanggal jadi table scan). Scope mengikuti 15 §2 seperti conversations: SA wajib `?tenant_id=`, BM melihat outlet dari brand yang di-assign, OM hanya outlet-nya. Menanyakan outlet milik orang lain menghasilkan **data kosong**, bukan error yang justru mengonfirmasi outlet itu ada.
 
 ## 7. Webhook WUZAPI
 

@@ -134,7 +134,8 @@ class TestMenusApi:
 
         assert resp.status_code == 422
 
-    async def test_brand_manager_cannot_write_but_can_read(self, api: Harness) -> None:
+    async def test_brand_manager_without_that_brand_assigned_is_404(self, api: Harness) -> None:
+        """E3-S4: perannya boleh menulis baris brand, tapi brand ini bukan miliknya."""
         ta_headers = await _ta(api)
         brand = await _brand(api)
         await _create_menu(api, ta_headers, brand)
@@ -150,10 +151,59 @@ class TestMenusApi:
         )
         read = await api.client.get("/api/v1/menus", headers=bm_headers)
 
-        assert write.status_code == 403
-        assert write.json()["error"]["code"] == "PERMISSION_DENIED"
+        assert write.status_code == 404
+        assert write.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
         assert read.status_code == 200
         assert read.json()["meta"]["total"] == 1
+
+    async def test_brand_manager_writes_inside_their_own_brand(self, api: Harness) -> None:
+        """E3-S4 / 15 §2: BM memegang katalog brand yang di-assign kepadanya."""
+        await _ta(api)
+        brand = await _brand(api)
+
+        bm = make_user(Role.BRAND_MANAGER, TENANT_A, "bm2@a.io", "brandpass1234")
+        await api.users.add(bm)
+        api.users.brand_assignments[bm.id] = {brand.id}
+        bm_headers = api.auth(bm)
+
+        write = await api.client.post(
+            "/api/v1/menus",
+            json={"brand_id": str(brand.id), "name": "Kopi Brand", "price": "1000"},
+            headers=bm_headers,
+        )
+
+        assert write.status_code == 201, write.text
+
+    async def test_outlet_manager_writes_only_their_own_outlet_row(self, api: Harness) -> None:
+        """E3-S4: OM boleh katalog lokal outlet-nya, tapi bukan baris brand."""
+        await _ta(api)
+        brand = await _brand(api)
+        outlet = await _outlet(api, brand)
+
+        om = make_user(Role.OUTLET_MANAGER, TENANT_A, "om@a.io", "outletpass1234")
+        await api.users.add(om)
+        api.users.outlet_assignments[om.id] = {outlet.id}
+        om_headers = api.auth(om)
+
+        local = await api.client.post(
+            "/api/v1/menus",
+            json={
+                "brand_id": str(brand.id),
+                "outlet_id": str(outlet.id),
+                "name": "Kopi Lokal",
+                "price": "1000",
+            },
+            headers=om_headers,
+        )
+        brand_level = await api.client.post(
+            "/api/v1/menus",
+            json={"brand_id": str(brand.id), "name": "Kopi Brand", "price": "1000"},
+            headers=om_headers,
+        )
+
+        assert local.status_code == 201, local.text
+        assert brand_level.status_code == 403
+        assert brand_level.json()["error"]["code"] == "PERMISSION_DENIED"
 
     async def test_list_filters_and_pagination_meta(self, api: Harness) -> None:
         headers = await _ta(api)

@@ -13,6 +13,7 @@ from app.application.context import RequestContext
 from app.application.ports.clock import Clock
 from app.application.ports.metrics import MetricsSink
 from app.application.ports.repositories import (
+    AnalyticsRepository,
     BrandRepository,
     ConversationRepository,
     FaqRepository,
@@ -31,11 +32,15 @@ from app.application.ports.security import (
     TokenService,
 )
 from app.application.ports.whatsapp import ReplyDispatcher, WebhookThrottle, WhatsappGateway
+from app.application.use_cases.messaging.retention import AnonymizeOldConversations
 from app.application.use_cases.whatsapp.monitoring import DetectStaleWhatsappInstances
 from app.domain.entities.whatsapp_instance import WhatsappInstance
 from app.domain.errors import TokenInvalid
 from app.infrastructure.clock import SystemClock
 from app.infrastructure.config import Settings, get_settings
+from app.infrastructure.db.repositories.analytics_repository import (
+    SqlAlchemyAnalyticsRepository,
+)
 from app.infrastructure.db.repositories.brand_repository import SqlAlchemyBrandRepository
 from app.infrastructure.db.repositories.conversation_repository import (
     SqlAlchemyConversationRepository,
@@ -57,6 +62,7 @@ from app.infrastructure.messaging.reply_dispatcher import WhatsappReplyDispatche
 from app.infrastructure.messaging.throttle import InMemoryFixedWindowThrottle
 from app.infrastructure.observability.metrics import LoggingMetricsSink
 from app.infrastructure.observability.stale_instance_monitor import StaleInstanceMonitor
+from app.infrastructure.scheduling.periodic import PeriodicTask
 from app.infrastructure.security.cipher import Cipher, build_cipher
 from app.infrastructure.security.login_throttle import InMemoryLoginThrottle
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
@@ -89,6 +95,8 @@ class Container:
     metrics: MetricsSink
     # Background watchdog for disconnected numbers (E7-S1 closing E6-S5); started by lifespan.
     stale_instance_monitor: StaleInstanceMonitor
+    # Customer-data retention (PRD §12); also started by lifespan.
+    retention_task: PeriodicTask
 
 
 def build_container(settings: Settings) -> Container:
@@ -127,8 +135,25 @@ def build_container(settings: Settings) -> Container:
                 threshold_seconds=settings.stale_instance_threshold_seconds,
             ).execute()
 
+    async def anonymize_old_conversations() -> None:
+        # Its own session and its own transaction per round: this runs outside any request.
+        async with session_factory() as session:
+            await AnonymizeOldConversations(
+                SqlAlchemyConversationRepository(session),
+                clock,
+                retention_days=settings.conversation_retention_days,
+                batch_size=settings.retention_batch_size,
+                metrics=metrics,
+            ).execute()
+            await session.commit()
+
     return Container(
         metrics=metrics,
+        retention_task=PeriodicTask(
+            "conversation retention",
+            anonymize_old_conversations,
+            interval_seconds=settings.retention_check_interval_seconds,
+        ),
         webhook_throttle=InMemoryFixedWindowThrottle(
             max_hits=settings.webhook_throttle_max,
             window_seconds=settings.webhook_throttle_window_seconds,
@@ -258,6 +283,10 @@ def get_metrics(request: Request) -> MetricsSink:
     return get_container(request).metrics
 
 
+def get_analytics_repo(session: AsyncSession = Depends(get_session)) -> AnalyticsRepository:
+    return SqlAlchemyAnalyticsRepository(session)
+
+
 def get_db_probe(request: Request) -> Callable[[], Awaitable[None]]:
     """A no-argument DB liveness check for /healthz (09 §6).
 
@@ -291,10 +320,14 @@ async def get_current_context(
     user = await users.get(claims.user_id)
     if user is None or not user.is_active or user.deleted_at is not None:
         raise TokenInvalid("user no longer valid")
-    return RequestContext(
+    ctx = RequestContext(
         user_id=user.id,
         role=user.role,
         tenant_id=user.tenant_id,
         brand_ids=await users.brand_ids_for(user.id),
         outlet_ids=await users.outlet_ids_for(user.id),
     )
+    # Stashed for the audit middleware (15 §4), which runs outside the dependency's task and
+    # so cannot read a contextvar set here.
+    request.state.auth = ctx
+    return ctx

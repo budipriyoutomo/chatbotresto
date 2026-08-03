@@ -78,10 +78,27 @@ Format: 7 epic (E1–E7) → user story (E#-S#). Prioritas: **M** = MVP (Sprint 
 | E7-S5 | Sebagai operator ber-scope, saya bisa membaca percakapan lewat UI | F6 | 2 | Read-only; pencarian sederhana |
 | E7-S6 | Sebagai TA, saya melihat analytics dasar (volume, rasio tidak-tahu, latensi) | F12 | 3 | Per outlet/brand; agregasi harian |
 
+## E8 — Eskalasi ke Manusia (Fase 2, prioritas 1)
+
+**Diputuskan 31 Jul 2026** (PRD §12): eskalasi naik dari icebox ke prioritas teratas Fase 2.
+Alasannya konkret — hari ini, ketika AI menjawab "tidak tahu", tidak ada jalan lanjut sama
+sekali kecuali pelanggan berinisiatif menelepon sendiri. Itu kebocoran yang sudah berjalan,
+bukan fitur yang kurang.
+
+| ID | Story | F | Prioritas | Catatan |
+|---|---|---|---|---|
+| E8-S1 | Sebagai sistem, saya menandai percakapan yang perlu ditangani manusia | F13 | 1 | Pemicu: `declined_to_answer` (sudah ada, E7-S6), kegagalan AI beruntun, atau kata kunci komplain. `conversations.status` sudah punya nilai `escalated` di 06 §3.10 — belum pernah dipakai |
+| E8-S2 | Sebagai staf outlet, saya diberi tahu saat ada percakapan yang perlu saya tangani | F13 | 1 | Kanal notifikasi belum diputuskan (WA ke nomor staf? email? hanya badge di dashboard?) — perlu keputusan tersendiri sebelum S2 dimulai |
+| E8-S3 | Sebagai staf outlet, saya membaca dan membalas percakapan itu dari dashboard | F13 | 2 | Melanggar sifat read-only E4-S2: butuh use case tulis baru + endpoint kirim pesan manual. Balasan manual harus terlihat berbeda dari balasan AI di transkrip (`ai_model` NULL sudah membedakannya dari jawaban model, tapi bukan dari fallback — perlu penanda sendiri) |
+| E8-S4 | Sebagai sistem, saya berhenti membalas otomatis selama percakapan dieskalasi | F13 | 1 | Tanpa ini, AI dan staf akan membalas pelanggan yang sama bersamaan. Titik pasangnya jelas: `SendWhatsappReply` sudah punya gerbang throttle, gerbang status menyusul di sebelahnya |
+
+Urutan yang disarankan: **S1 → S4 → S2 → S3.** S4 sengaja lebih dulu daripada notifikasi:
+membiarkan AI tetap membalas percakapan yang sudah dieskalasi lebih buruk daripada tidak ada
+eskalasi sama sekali.
+
 ## Icebox (belum dijadwalkan, menunggu keputusan/fase)
 
-- Eskalasi/handoff ke staf manusia + membalas manual dari dashboard (F13).
-- Billing, kuota, self-service signup — menunggu model bisnis (02-PRD.md §12).
+- Billing, kuota, self-service signup — menunggu model bisnis (02-PRD.md §12, satu-satunya pertanyaan terbuka yang tersisa di sana).
 - Multi-channel: Instagram/Telegram/web widget (01 H3).
 - Pemesanan transaksional & integrasi POS (01 H3).
 - RLS Postgres, HMAC webhook, SSO/2FA (pengerasan pra-tenant-eksternal).

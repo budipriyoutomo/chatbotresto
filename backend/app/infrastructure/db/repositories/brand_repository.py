@@ -68,8 +68,14 @@ class SqlAlchemyBrandRepository:
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_entity(model) if model is not None else None
 
-    async def list(self, tenant_id: UUID, limit: int, offset: int) -> tuple[list[Brand], int]:
-        base = (BrandModel.tenant_id == tenant_id, BrandModel.deleted_at.is_(None))
+    async def list(
+        self, tenant_id: UUID, limit: int, offset: int, *, only_ids: frozenset[UUID] | None = None
+    ) -> tuple[list[Brand], int]:
+        base = [BrandModel.tenant_id == tenant_id, BrandModel.deleted_at.is_(None)]
+        if only_ids is not None:
+            # `in_(())` is valid SQL and matches nothing — which is the right answer for a
+            # manager with no assignments, and the reason None and empty stay distinct.
+            base.append(BrandModel.id.in_(only_ids))
         total = (
             await self._session.execute(select(func.count()).select_from(BrandModel).where(*base))
         ).scalar_one()

@@ -41,7 +41,14 @@ OUTLET_B = uuid.uuid4()
 SA = RequestContext(user_id=uuid.uuid4(), role=Role.SUPER_ADMIN, tenant_id=None)
 TA = RequestContext(user_id=uuid.uuid4(), role=Role.TENANT_ADMIN, tenant_id=TENANT_A)
 TA_B = RequestContext(user_id=uuid.uuid4(), role=Role.TENANT_ADMIN, tenant_id=TENANT_B)
-OM = RequestContext(user_id=uuid.uuid4(), role=Role.OUTLET_MANAGER, tenant_id=TENANT_A)
+OM = RequestContext(
+    user_id=uuid.uuid4(),
+    role=Role.OUTLET_MANAGER,
+    tenant_id=TENANT_A,
+    outlet_ids=frozenset({OUTLET_A}),
+)
+# Same role, same tenant, no assignment — the difference E2-S5 introduced.
+OM_UNASSIGNED = RequestContext(user_id=uuid.uuid4(), role=Role.OUTLET_MANAGER, tenant_id=TENANT_A)
 
 WEBHOOK_URL = "https://api.example.test/api/v1/webhooks/wuzapi"
 
@@ -205,12 +212,21 @@ class TestStatus:
         ).execute(TA, inst.id)
         assert out.status is WhatsappStatus.CONNECTED
 
-    async def test_outlet_manager_may_read_status(self) -> None:
+    async def test_outlet_manager_may_read_the_status_of_their_own_outlet(self) -> None:
         inst = instance_a()
         out = await GetWhatsappInstanceStatus(
             FakeWhatsappInstanceRepository([inst]), FakeWhatsappGateway(), FakeClock()
         ).execute(OM, inst.id)
         assert out.status is WhatsappStatus.DISCONNECTED
+
+    async def test_an_unassigned_outlet_manager_gets_404_not_403(self) -> None:
+        """15 §2 "R*": the phone→tenant mapping must not even be confirmable (AGENTS §7 #3)."""
+        inst = instance_a()
+
+        with pytest.raises(EntityNotFound):
+            await GetWhatsappInstanceStatus(
+                FakeWhatsappInstanceRepository([inst]), FakeWhatsappGateway(), FakeClock()
+            ).execute(OM_UNASSIGNED, inst.id)
 
 
 class TestList:

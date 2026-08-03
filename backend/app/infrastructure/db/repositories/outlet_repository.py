@@ -84,11 +84,23 @@ class SqlAlchemyOutletRepository:
         return _to_entity(model) if model is not None else None
 
     async def list(
-        self, tenant_id: UUID, brand_id: UUID | None, limit: int, offset: int
+        self,
+        tenant_id: UUID,
+        brand_id: UUID | None,
+        limit: int,
+        offset: int,
+        *,
+        only_brand_ids: frozenset[UUID] | None = None,
+        only_ids: frozenset[UUID] | None = None,
     ) -> tuple[list[Outlet], int]:
         conds = [OutletModel.tenant_id == tenant_id, OutletModel.deleted_at.is_(None)]
         if brand_id is not None:
             conds.append(OutletModel.brand_id == brand_id)
+        # An empty set matches nothing on purpose — see BrandRepository.list.
+        if only_brand_ids is not None:
+            conds.append(OutletModel.brand_id.in_(only_brand_ids))
+        if only_ids is not None:
+            conds.append(OutletModel.id.in_(only_ids))
         total = (
             await self._session.execute(select(func.count()).select_from(OutletModel).where(*conds))
         ).scalar_one()

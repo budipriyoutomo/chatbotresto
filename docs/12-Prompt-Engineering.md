@@ -135,6 +135,16 @@ Pagar `"""` di dalam pesan pelanggan dinetralkan sebelum dibungkus (jadi `" " "`
 | v3 | Teks aturan tidak berubah; **bentuk daftar pesan** berubah — pesan pelanggan di [HISTORI] ikut dipagari seperti [PESAN BARU] (§2.3), dan penanda `===` dinetralkan di seluruh data tulisan tenant (§2.2) | E5-S6 |
 - Metrik yang dipantau: tingkat jawaban "tidak tahu", indikasi halusinasi dari laporan operator, latensi, biaya token per pesan.
 
+**Tingkat "tidak tahu" kini direkam, bukan ditebak ulang (keputusan 31 Jul 2026).** `GenerateAiReply` menilai sekali saat balasan dibuat dan menyimpannya di `messages.declined_to_answer` (migrasi 0002); analytics tinggal menjumlahkan kolom itu.
+
+Yang berubah dan yang tidak — keduanya perlu dipahami:
+
+- **Berubah:** angkanya kini stabil antar periode. Versi lama mencocokkan frasa pada teks saat query dijalankan, jadi setiap kali daftar frasa diperbarui, angka bulan-bulan lalu ikut berubah tanpa ada yang menyadarinya. Sekarang tidak bisa lagi.
+- **Tidak berubah:** penilainya masih heuristik kata (`domain/services/answer_classification.py`). Parafrase yang tak terdaftar tetap tak terhitung — bedanya sekarang kekeliruan itu membeku di baris datanya, bukan menjalar ke seluruh histori. Karena itu `meta.unknown_rate_is_approximate` di `/analytics/outlets` **tetap `true`**.
+- Baris sebelum migrasi 0002 bernilai `false`: belum pernah diklasifikasi, dan menebaknya retroaktif akan membuat periode lama tampak bersih secara palsu.
+
+Menaikkan akurasi penilainya (mis. penanda dari model di prompt v4) tetap terbuka, dan itu perubahan guardrail yang wajib lulus golden test.
+
 ## 6. Pertanyaan Terbuka
 
 - Ambang & mekanisme deteksi "AI tidak yakin" untuk memicu eskalasi ke manusia (02-PRD.md F13).

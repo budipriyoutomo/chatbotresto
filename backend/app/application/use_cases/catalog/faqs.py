@@ -14,7 +14,7 @@ from app.application.ports.repositories import (
     OutletRepository,
 )
 from app.application.use_cases.catalog.scope import (
-    require_catalog_writer,
+    require_catalog_write,
     resolve_catalog_parent,
     resolve_list_scope,
 )
@@ -54,10 +54,10 @@ class CreateFaq:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, data: NewFaq) -> Faq:
-        require_catalog_writer(ctx)
         parent = await resolve_catalog_parent(
             self._brands, self._outlets, ctx, data.brand_id, data.outlet_id
         )
+        require_catalog_write(ctx, parent.brand_id, parent.outlet_id)
         now = self._clock.now()
         faq = Faq(
             id=uuid4(),
@@ -104,8 +104,8 @@ class UpdateFaq:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, faq_id: UUID, changes: FaqChanges) -> Faq:
-        require_catalog_writer(ctx)
         faq = await _load_scoped(self._faqs, ctx, faq_id)
+        require_catalog_write(ctx, faq.brand_id, faq.outlet_id)
         if changes.question is not None:
             faq.question = changes.question
         if changes.answer is not None:
@@ -124,8 +124,8 @@ class DeleteFaq:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, faq_id: UUID) -> None:
-        require_catalog_writer(ctx)
         faq = await _load_scoped(self._faqs, ctx, faq_id)
+        require_catalog_write(ctx, faq.brand_id, faq.outlet_id)
         now = self._clock.now()
         faq.deleted_at = now
         faq.updated_at = now

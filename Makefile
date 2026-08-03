@@ -67,8 +67,15 @@ test:
 coverage:
 	cd backend && pytest --cov=app --cov-report=term-missing
 
-check: lint typecheck coverage  ## quality gate lengkap — jalankan sebelum push (= /pre-push)
-	@echo "✅ Semua quality gate lulus"
+check: lint typecheck coverage  ## quality gate backend — jalankan sebelum push (= /pre-push)
+	@echo "✅ Quality gate backend lulus"
+
+# Quality gate frontend (11-Coding-Standards.md §5.1): lint + typecheck + test.
+check-frontend:
+	cd frontend && npm run check
+
+check-all: check check-frontend
+	@echo "✅ Semua quality gate (backend + frontend) lulus"
 
 help:
 	@echo "make dev        → backend (hot reload) + frontend lokal, infra via Docker"
@@ -80,4 +87,6 @@ help:
 	@echo "make migrate    → alembic upgrade head"
 	@echo "make seed       → seed data demo ke database"
 	@echo "make install    → install dependencies frontend + backend"
-	@echo "make check      → lint + typecheck + test + coverage (quality gate /pre-push)"
+	@echo "make check      → quality gate backend (lint+type+test+coverage)"
+	@echo "make check-frontend → quality gate frontend (lint+typecheck+test)"
+	@echo "make check-all  → keduanya"

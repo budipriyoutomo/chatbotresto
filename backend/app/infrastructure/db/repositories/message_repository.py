@@ -28,6 +28,7 @@ def _to_entity(model: MessageModel) -> Message:
         wa_message_id=model.wa_message_id,
         ai_model=model.ai_model,
         ai_latency_ms=model.ai_latency_ms,
+        declined_to_answer=model.declined_to_answer,
         created_at=model.created_at,
     )
 
@@ -47,6 +48,7 @@ class SqlAlchemyMessageRepository:
             wa_message_id=message.wa_message_id,
             ai_model=message.ai_model,
             ai_latency_ms=message.ai_latency_ms,
+            declined_to_answer=message.declined_to_answer,
         )
         self._session.add(model)
         await self._session.flush()
@@ -76,3 +78,26 @@ class SqlAlchemyMessageRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_entity(m) for m in reversed(rows)]
+
+    async def list_for_conversation(
+        self, tenant_id: UUID, conversation_id: UUID, limit: int, offset: int
+    ) -> tuple[list[Message], int]:
+        conds = [
+            MessageModel.tenant_id == tenant_id,
+            MessageModel.conversation_id == conversation_id,
+        ]
+        total = (
+            await self._session.execute(
+                select(func.count()).select_from(MessageModel).where(*conds)
+            )
+        ).scalar_one()
+        stmt = (
+            select(MessageModel)
+            .where(*conds)
+            # Oldest first: a transcript is read forwards, unlike the thread list (07 §6).
+            .order_by(MessageModel.created_at.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_entity(m) for m in rows], int(total)

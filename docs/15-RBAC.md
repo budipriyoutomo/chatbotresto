@@ -50,13 +50,52 @@ Keputusan yang perlu digarisbawahi:
 - JWT memuat `user_id`, `role`, `tenant_id`; assignment BM/OM di-resolve dari DB per request (bukan di token — agar pencabutan assignment langsung berlaku) dan dibungkus dalam `RequestContext` (04-Clean-Architecture.md §3.2).
 - Dua tahap pengecekan di Application Layer: **(1) permission** — bolehkah peran ini melakukan aksi ini (403 bila tidak); **(2) scope** — apakah resource berada dalam tenant/brand/outlet user (404 bila tidak, 07-API-Specification.md §1).
 - Penegakan di use case/repository, bukan hanya dekorator router — endpoint baru yang lupa dekorator tidak boleh otomatis terbuka.
-- Fase MVP: cukup `super_admin` + `tenant_admin` yang aktif dipakai (07-API-Specification.md §2); BM/OM sudah ada di skema tapi UI/alurnya menyusul Fase 2.
-- Status implementasi Sprint 1: pada endpoint tenant/brand/outlet, peran BM/OM masih ditolak **403** (belum ada penyaringan per-assignment). Hak baca ber-scope (`R*`) untuk BM/OM di tabel §2 dikerjakan bersama E2-S5 di Sprint 5 — matriks di atas tetap jadi target, bukan cerminan kode saat ini.
-- Status implementasi Sprint 3 (katalog `/menus`, `/faqs`, `/promotions`): aksi tulis hanya SA/TA (`Role.can_manage_catalog()`), BM/OM → **403**; aksi baca terbuka untuk semua peran tapi ter-scope ke tenant token (belum disaring per assignment brand/outlet). Hak `CRUD*` BM dan `CRUD*` OM atas baris outlet-nya menyusul di E3-S4 (Sprint 5) — pelebarannya cukup mengubah predikat `can_manage_catalog()` plus penyaringan assignment.
+- **Status implementasi Sprint 5: matriks §2 sudah ditegakkan untuk keempat peran.** Tabel di atas kini cerminan kode, bukan target.
+
+### 3.1 Predikat peran (domain/value_objects/role.py)
+
+| Predikat | Menjawab | Peran |
+|---|---|---|
+| `can_manage_tenants()` | CRUD tenant | SA |
+| `can_manage_organization()` | CRUD brand & outlet | SA, TA |
+| `can_manage_users()` | CRUD user + assignment | SA, TA |
+| `can_manage_whatsapp()` | daftar/pair/hapus nomor WA | SA, TA |
+| `can_read_brands()` | baca brand | semua kecuali OM |
+| `can_manage_brand_catalog()` | tulis baris katalog level brand (`outlet_id NULL`) | SA, TA, BM |
+| `can_manage_outlet_catalog()` | tulis baris katalog level outlet | semua, dalam scope-nya |
+
+`can_manage_organization()` dan `can_manage_users()` sengaja dipisah meski hari ini menjawab sama: administrasi user adalah jalan pemberian privilese itu sendiri, jadi melebarkan salah satunya tidak boleh diam-diam melebarkan yang lain.
+
+### 3.2 Di mana scope disaring
+
+| Resource | Penyaringan |
+|---|---|
+| Brands | BM: `only_ids=ctx.brand_ids` pada list, dan 404 pada get di luar assignment. OM: 403 (tak punya akses brand sama sekali) |
+| Outlets | BM: `only_brand_ids`; OM: `only_ids`. Get di luar assignment → 404 |
+| Outlet update | OM hanya boleh `opening_hours` dan `phone` (`OUTLET_MANAGER_EDITABLE_FIELDS`); field lain → 403 tentang *field*, bukan tentang baris |
+| Katalog | `require_catalog_write(ctx, brand_id, outlet_id)` — gerbang **sadar-target**: baris brand butuh `can_manage_brand_catalog()`, lalu assignment disaring. Karena izinnya bergantung pada baris mana, gerbang ini berjalan **setelah** target diketahui |
+| Conversations | BM: outlet-outlet dari brand yang di-assign (di-resolve per request, bukan didenormalisasi — cabut brand, request berikutnya langsung menyempit). OM: `ctx.outlet_ids` |
+| WhatsApp instances | OM: hanya instance outlet-nya; di luar itu 404 |
+
+**Beda 403 dan 404 di sini penting.** Peran yang salah untuk *jenis* aksi → **403** (tidak membocorkan apa pun — pernyataan tentang peran, bukan tentang data). Peran yang benar tapi baris di luar assignment → **404**, karena 403 sudah membuktikan barisnya ada (07 §1).
+
+- Satu-satunya read yang **tidak** ber-filter tenant adalah `UserRepository.get()`: lookup itulah yang *menetapkan* tenant sebuah request, dan SA tidak punya tenant untuk difilter. Id-nya selalu dari JWT bertanda tangan, tidak pernah dari URL. Endpoint administrasi memakai `get_in_tenant()` (11 §5).
 
 ## 4. Audit
 
 - Semua aksi tulis (C/U/D) oleh operator dicatat: siapa, kapan, resource apa, dari role/scope apa — minimal via log terstruktur ber-`user_id` di MVP; tabel `audit_logs` khusus dipertimbangkan Fase 2 (06-ERD.md §6).
+
+**Status implementasi (Sprint 5).** Terpasang sebagai **middleware** (`api/audit.py`), bukan dekorator per-endpoint — persis pola yang §3 peringatkan: endpoint baru yang lupa dekorator akan diam-diam tak terekam. Satu baris per percobaan tulis pada logger `app.audit`:
+
+```
+audit action=POST path=/api/v1/brands status=201 user_id=<uuid> role=tenant_admin tenant_id=<uuid>
+```
+
+Tiga keputusan yang disengaja:
+
+- **Percobaan yang gagal ikut dicatat** — upaya menyentuh data tenant lain justru lebih menarik daripada yang berhasil, jadi status code direkam, bukan dipakai sebagai filter. Percobaan tanpa autentikasi tercatat sebagai `user_id=anonymous`.
+- **Body request tidak pernah masuk** — di dalamnya ada password, teks katalog, dan data pelanggan. Identifier dan hasilnya sudah cukup menjawab "siapa mengubah apa, kapan" (AGENTS §7 #6).
+- **Webhook dikecualikan** — itu trafik mesin ber-secret per-instance, bukan aksi operator, dan volumenya akan menenggelamkan jejak yang justru ingin dibaca.
 - Login gagal & rate limit tercatat (07-API-Specification.md §3).
 
 ## 5. Pertanyaan Terbuka

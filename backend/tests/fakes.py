@@ -8,7 +8,15 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.application.ports.ai import AiCompletion, AiMessage
-from app.application.ports.repositories import FaqFilters, MenuFilters, PromotionFilters
+from app.application.ports.repositories import (
+    AnalyticsWindow,
+    ConversationFilters,
+    DailyAnalytics,
+    FaqFilters,
+    MenuFilters,
+    OutletAnalytics,
+    PromotionFilters,
+)
 from app.application.ports.security import TokenClaims, TokenPair
 from app.application.ports.whatsapp import GatewayInstance, PairingCode
 from app.domain.entities.brand import Brand
@@ -105,10 +113,33 @@ class FakeUserRepository:
         return user
 
     async def get(self, user_id: UUID) -> User | None:
-        return self._by_id.get(user_id)
+        u = self._by_id.get(user_id)
+        return u if u is not None and u.deleted_at is None else None
+
+    async def get_in_tenant(self, tenant_id: UUID, user_id: UUID) -> User | None:
+        u = await self.get(user_id)
+        return u if u is not None and u.tenant_id == tenant_id else None
 
     async def get_by_email(self, email: str) -> User | None:
-        return next((u for u in self._by_id.values() if u.email == email), None)
+        return next(
+            (u for u in self._by_id.values() if u.email == email and u.deleted_at is None), None
+        )
+
+    async def list(self, tenant_id: UUID, limit: int, offset: int) -> tuple[list[User], int]:
+        rows = [
+            u for u in self._by_id.values() if u.tenant_id == tenant_id and u.deleted_at is None
+        ]
+        return rows[offset : offset + limit], len(rows)
+
+    async def update(self, user: User) -> User:
+        self._by_id[user.id] = user
+        return user
+
+    async def set_brand_assignments(self, user_id: UUID, brand_ids: frozenset[UUID]) -> None:
+        self.brand_assignments[user_id] = set(brand_ids)
+
+    async def set_outlet_assignments(self, user_id: UUID, outlet_ids: frozenset[UUID]) -> None:
+        self.outlet_assignments[user_id] = set(outlet_ids)
 
     async def touch_last_login(self, user_id: UUID, when: datetime) -> None:
         user = self._by_id.get(user_id)
@@ -176,10 +207,14 @@ class FakeBrandRepository:
             None,
         )
 
-    async def list(self, tenant_id: UUID, limit: int, offset: int) -> tuple[list[Brand], int]:
+    async def list(
+        self, tenant_id: UUID, limit: int, offset: int, *, only_ids: frozenset[UUID] | None = None
+    ) -> tuple[list[Brand], int]:
         rows = [
             b for b in self._by_id.values() if b.tenant_id == tenant_id and b.deleted_at is None
         ]
+        if only_ids is not None:
+            rows = [b for b in rows if b.id in only_ids]
         return rows[offset : offset + limit], len(rows)
 
     async def update(self, tenant_id: UUID, brand: Brand) -> Brand:
@@ -219,7 +254,14 @@ class FakeOutletRepository:
         )
 
     async def list(
-        self, tenant_id: UUID, brand_id: UUID | None, limit: int, offset: int
+        self,
+        tenant_id: UUID,
+        brand_id: UUID | None,
+        limit: int,
+        offset: int,
+        *,
+        only_brand_ids: frozenset[UUID] | None = None,
+        only_ids: frozenset[UUID] | None = None,
     ) -> tuple[list[Outlet], int]:
         rows = [
             o
@@ -227,6 +269,8 @@ class FakeOutletRepository:
             if o.tenant_id == tenant_id
             and o.deleted_at is None
             and (brand_id is None or o.brand_id == brand_id)
+            and (only_brand_ids is None or o.brand_id in only_brand_ids)
+            and (only_ids is None or o.id in only_ids)
         ]
         return rows[offset : offset + limit], len(rows)
 
@@ -555,6 +599,46 @@ class FakeConversationRepository:
         self._by_id[conversation.id] = conversation
         return conversation
 
+    async def list_for_anonymization(self, cutoff: datetime, limit: int) -> list[Conversation]:
+        rows = [
+            c
+            for c in self._by_id.values()
+            if c.anonymized_at is None
+            and c.last_message_at is not None
+            and c.last_message_at < cutoff
+        ]
+        return rows[:limit]
+
+    async def anonymize(self, conversation: Conversation) -> None:
+        self._by_id[conversation.id] = conversation
+
+    async def list(
+        self,
+        tenant_id: UUID,
+        filters: ConversationFilters,
+        limit: int,
+        offset: int,
+        *,
+        only_outlet_ids: frozenset[UUID] | None = None,
+    ) -> tuple[list[Conversation], int]:
+        rows = [c for c in self._by_id.values() if c.tenant_id == tenant_id]
+        if filters.outlet_id is not None:
+            rows = [c for c in rows if c.outlet_id == filters.outlet_id]
+        if filters.status is not None:
+            rows = [c for c in rows if c.status == filters.status]
+        if filters.search:
+            needle = filters.search.lower()
+            rows = [
+                c
+                for c in rows
+                if needle in c.customer_phone.lower()
+                or (c.customer_name or "").lower().find(needle) >= 0
+            ]
+        if only_outlet_ids is not None:
+            rows = [c for c in rows if c.outlet_id in only_outlet_ids]
+        rows.sort(key=lambda c: (c.last_message_at is not None, c.last_message_at), reverse=True)
+        return rows[offset : offset + limit], len(rows)
+
 
 class FakeMessageRepository:
     def __init__(self, messages: list[Message] | None = None) -> None:
@@ -570,12 +654,21 @@ class FakeMessageRepository:
     async def list_recent(
         self, tenant_id: UUID, conversation_id: UUID, limit: int
     ) -> Sequence[Message]:
-        rows = [
+        rows = self._thread(tenant_id, conversation_id)
+        return rows[-limit:]
+
+    async def list_for_conversation(
+        self, tenant_id: UUID, conversation_id: UUID, limit: int, offset: int
+    ) -> tuple[list[Message], int]:
+        rows = self._thread(tenant_id, conversation_id)
+        return rows[offset : offset + limit], len(rows)
+
+    def _thread(self, tenant_id: UUID, conversation_id: UUID) -> list[Message]:
+        return [
             m
             for m in self.messages
             if m.tenant_id == tenant_id and m.conversation_id == conversation_id
         ]
-        return rows[-limit:]
 
 
 class FakeAiGateway:
@@ -637,3 +730,39 @@ class FakeSecretGenerator:
 
 def make_tenant(slug: str = "grup-resto", **kw: object) -> Tenant:
     return Tenant(id=kw.pop("id", uuid4()), name=kw.pop("name", "Grup Resto"), slug=slug, **kw)  # type: ignore[arg-type]
+
+
+class FakeAnalyticsRepository:
+    """In-memory stand-in for the analytics aggregates (E7-S6).
+
+    Records the scope it was asked for, because "which outlets did this query cover" is the
+    property the RBAC tests care about.
+    """
+
+    def __init__(self, rows: list[OutletAnalytics] | None = None) -> None:
+        self.rows = rows or []
+        self.daily: list[DailyAnalytics] = []
+        self.scopes: list[frozenset[UUID] | None] = []
+
+    async def outlet_summary(
+        self,
+        tenant_id: UUID,
+        window: AnalyticsWindow,
+        *,
+        only_outlet_ids: frozenset[UUID] | None = None,
+    ) -> list[OutletAnalytics]:
+        self.scopes.append(only_outlet_ids)
+        if only_outlet_ids is None:
+            return list(self.rows)
+        return [r for r in self.rows if r.outlet_id in only_outlet_ids]
+
+    async def daily_series(
+        self,
+        tenant_id: UUID,
+        window: AnalyticsWindow,
+        *,
+        outlet_id: UUID | None = None,
+        only_outlet_ids: frozenset[UUID] | None = None,
+    ) -> list[DailyAnalytics]:
+        self.scopes.append(only_outlet_ids)
+        return list(self.daily)

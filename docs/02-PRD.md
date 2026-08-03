@@ -151,7 +151,7 @@ Lihat 16-Roadmap.md untuk rincian Sprint 1–7 dan 17-Backlog.md untuk breakdown
 
 ## 12. Pertanyaan Terbuka
 
-- Model bisnis/pricing tenant — belum ditentukan, perlu keputusan sebelum fase komersialisasi.
-- Kebijakan eskalasi ke manusia: kapan dan bagaimana AI menyerahkan percakapan ke staf outlet?
-- Batasan volume pesan/rate limiting per outlet untuk mencegah penyalahgunaan.
-- Kebijakan retensi data percakapan pelanggan (berapa lama disimpan, kepatuhan privasi).
+- Model bisnis/pricing tenant — belum ditentukan, perlu keputusan sebelum fase komersialisasi. **MASIH TERBUKA.**
+- ~~Kebijakan eskalasi ke manusia~~ — **DIPUTUSKAN 31 Jul 2026: prioritas 1 Fase 2.** Alur handoff (deteksi + notifikasi staf + balas manual dari dashboard) dirinci jadi story E8-S1..S4 di 17-Backlog.md.
+- ~~Batasan volume pesan/rate limiting per outlet~~ — **TERJAWAB Sprint 4:** throttle webhook per instance (default 60 event/60 detik, `WEBHOOK_THROTTLE_*`) plus throttle balasan per pelanggan (5/60 detik). Detail di 07-API-Specification.md §8.
+- ~~Kebijakan retensi data percakapan pelanggan~~ — **DIPUTUSKAN 31 Jul 2026: anonimkan setelah 180 hari menganggur, baris tetap disimpan** supaya histori analytics tetap utuh. Mekanismenya di 06-ERD.md §5 dan `application/use_cases/messaging/retention.py`.

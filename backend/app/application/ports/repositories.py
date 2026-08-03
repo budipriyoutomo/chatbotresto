@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -39,7 +39,16 @@ class BrandRepository(Protocol):
     # Platform-scoped single-row lookup — used only on the super_admin path (cross-tenant role).
     async def get_by_id(self, brand_id: UUID) -> Brand | None: ...
     async def get_by_slug(self, tenant_id: UUID, slug: str) -> Brand | None: ...
-    async def list(self, tenant_id: UUID, limit: int, offset: int) -> tuple[list[Brand], int]: ...
+    async def list(
+        self, tenant_id: UUID, limit: int, offset: int, *, only_ids: frozenset[UUID] | None = None
+    ) -> tuple[list[Brand], int]:
+        """``only_ids`` narrows the page to a brand_manager's assignments (E2-S5, 15 §2).
+
+        None means no narrowing; an empty set means *nothing is visible* and must return an
+        empty page — collapsing the two would hand an unassigned manager the whole tenant.
+        """
+        ...
+
     async def update(self, tenant_id: UUID, brand: Brand) -> Brand: ...
 
 
@@ -55,8 +64,19 @@ class OutletRepository(Protocol):
         ...
 
     async def list(
-        self, tenant_id: UUID, brand_id: UUID | None, limit: int, offset: int
-    ) -> tuple[list[Outlet], int]: ...
+        self,
+        tenant_id: UUID,
+        brand_id: UUID | None,
+        limit: int,
+        offset: int,
+        *,
+        only_brand_ids: frozenset[UUID] | None = None,
+        only_ids: frozenset[UUID] | None = None,
+    ) -> tuple[list[Outlet], int]:
+        """``only_brand_ids``/``only_ids`` narrow the page to a BM's or OM's assignments
+        (E2-S5, 15 §2). None means no narrowing; an empty set means nothing is visible."""
+        ...
+
     async def update(self, tenant_id: UUID, outlet: Outlet) -> Outlet: ...
 
 
@@ -169,6 +189,34 @@ class ConversationRepository(Protocol):
         self, tenant_id: UUID, outlet_id: UUID, customer_phone: str
     ) -> Conversation | None: ...
     async def update(self, tenant_id: UUID, conversation: Conversation) -> Conversation: ...
+    # Retention (PRD §12): threads idle since before `cutoff` and not yet anonymised. Unscoped
+    # by tenant on purpose — this runs as a platform-wide job, not inside a request.
+    async def list_for_anonymization(self, cutoff: datetime, limit: int) -> list[Conversation]: ...
+    async def anonymize(self, conversation: Conversation) -> None:
+        """Persist the anonymised thread and blank its message bodies in one unit."""
+        ...
+
+    # E4-S2 (07 §6): read-only browsing, newest thread first. `outlet_ids` narrows the page to
+    # a BM's/OM's assignments; None means no narrowing, an empty set means nothing is visible.
+    async def list(
+        self,
+        tenant_id: UUID,
+        filters: ConversationFilters,
+        limit: int,
+        offset: int,
+        *,
+        only_outlet_ids: frozenset[UUID] | None = None,
+    ) -> tuple[list[Conversation], int]: ...
+
+
+@dataclass(frozen=True)
+class ConversationFilters:
+    """Optional narrowing for GET /conversations (07 §6)."""
+
+    outlet_id: UUID | None = None
+    status: str | None = None
+    # Matches the customer phone or name — never the message bodies (privacy, 15 §5).
+    search: str | None = None
 
 
 class MessageRepository(Protocol):
@@ -180,12 +228,88 @@ class MessageRepository(Protocol):
     async def list_recent(
         self, tenant_id: UUID, conversation_id: UUID, limit: int
     ) -> Sequence[Message]: ...
+    # E4-S2 (07 §6): paged history of one thread, oldest first — the order a human reads.
+    async def list_for_conversation(
+        self, tenant_id: UUID, conversation_id: UUID, limit: int, offset: int
+    ) -> tuple[list[Message], int]: ...
 
 
 class UserRepository(Protocol):
     async def add(self, user: User) -> User: ...
+    # Deliberately unscoped: this is the lookup that *establishes* the tenant for a request
+    # (its id comes from a signed JWT, never a URL), and a super_admin has no tenant to filter
+    # by. Admin endpoints must use get_in_tenant() instead — see 11 §5.
     async def get(self, user_id: UUID) -> User | None: ...
+    # Tenant-filtered read for user administration (E2-S4).
+    async def get_in_tenant(self, tenant_id: UUID, user_id: UUID) -> User | None: ...
     async def get_by_email(self, email: str) -> User | None: ...
+    async def list(self, tenant_id: UUID, limit: int, offset: int) -> tuple[list[User], int]: ...
+    async def update(self, user: User) -> User: ...
+    # Replace the whole assignment set for a user (E2-S4); an empty set clears it.
+    async def set_brand_assignments(self, user_id: UUID, brand_ids: frozenset[UUID]) -> None: ...
+    async def set_outlet_assignments(self, user_id: UUID, outlet_ids: frozenset[UUID]) -> None: ...
     async def touch_last_login(self, user_id: UUID, when: datetime) -> None: ...
     async def brand_ids_for(self, user_id: UUID) -> frozenset[UUID]: ...
     async def outlet_ids_for(self, user_id: UUID) -> frozenset[UUID]: ...
+
+
+@dataclass(frozen=True)
+class AnalyticsWindow:
+    """Half-open range [starts_at, ends_at) — absolute instants, like every other timestamp."""
+
+    starts_at: datetime
+    ends_at: datetime
+
+
+@dataclass(frozen=True)
+class OutletAnalytics:
+    """Per-outlet aggregate for E7-S6 (03 §10). Counts are exact; see the caveat below.
+
+    ``unknown_replies`` is the only approximate figure: it is recovered by phrase-matching the
+    reply text, because nothing in the schema records that the model declined to answer
+    (see domain/services/answer_classification.py).
+    """
+
+    outlet_id: UUID
+    conversations: int
+    inbound_messages: int
+    outbound_messages: int
+    # Outbound rows with ai_model NULL — the pipeline never got an answer (E4-S3). Exact.
+    fallback_replies: int
+    # Approximate. Model answered, but declined to invent (12 §2.1 rule 2).
+    unknown_replies: int
+    ai_latency_ms_avg: int | None
+    ai_latency_ms_p95: int | None
+
+
+@dataclass(frozen=True)
+class DailyAnalytics:
+    """One row per day, in the outlet's own timezone — an operator reads days locally."""
+
+    day: date
+    inbound_messages: int
+    outbound_messages: int
+    fallback_replies: int
+    unknown_replies: int
+
+
+class AnalyticsRepository(Protocol):
+    async def outlet_summary(
+        self,
+        tenant_id: UUID,
+        window: AnalyticsWindow,
+        *,
+        only_outlet_ids: frozenset[UUID] | None = None,
+    ) -> list[OutletAnalytics]:
+        """Aggregate per outlet. ``only_outlet_ids`` narrows to a BM/OM assignment; None means
+        no narrowing, an empty set means nothing is visible (15 §2)."""
+        ...
+
+    async def daily_series(
+        self,
+        tenant_id: UUID,
+        window: AnalyticsWindow,
+        *,
+        outlet_id: UUID | None = None,
+        only_outlet_ids: frozenset[UUID] | None = None,
+    ) -> list[DailyAnalytics]: ...

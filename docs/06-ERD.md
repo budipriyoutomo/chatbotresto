@@ -195,6 +195,7 @@ Promo "aktif" = `is_active = true AND starts_at <= now() AND (ends_at IS NULL OR
 | detected_language | VARCHAR(10) | NULL | Bahasa terakhir terdeteksi (mis. 'id', 'en', 'ja') |
 | status | VARCHAR(20) | NOT NULL, DEFAULT 'active' | active / closed / escalated (fase handoff) |
 | last_message_at | TIMESTAMPTZ | NOT NULL | Untuk sorting & retensi |
+| anonymized_at | TIMESTAMPTZ | NULL | Terisi setelah job retensi melucuti identitas pelanggan (migrasi 0002). NULL = belum diproses — inilah yang membuat job-nya idempoten |
 
 ### 3.11 messages
 
@@ -209,6 +210,7 @@ Promo "aktif" = `is_active = true AND starts_at <= now() AND (ends_at IS NULL OR
 | wa_message_id | VARCHAR(100) | NULL, UNIQUE | ID pesan dari WUZAPI — idempotensi webhook |
 | ai_model | VARCHAR(100) | NULL | Model OpenRouter yang dipakai (outbound) |
 | ai_latency_ms | INTEGER | NULL | Observability |
+| declined_to_answer | BOOLEAN | NOT NULL, DEFAULT false | Model menjawab tapi menolak mengarang (12 §2.1 aturan 2). Ditulis saat balasan dibuat, dibaca analytics E7-S6. Baris sebelum migrasi 0002 bernilai `false` — belum pernah diklasifikasi |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 
 ## 4. Index Penting
@@ -224,7 +226,9 @@ Promo "aktif" = `is_active = true AND starts_at <= now() AND (ends_at IS NULL OR
 
 - Setiap query dari Application Layer wajib menyertakan filter `tenant_id` (dan `brand_id`/`outlet_id` sesuai scope user) — bukan hanya mengandalkan join.
 - `ON DELETE` untuk FK hierarki memakai `RESTRICT` (bukan CASCADE) — penghapusan tenant/brand/outlet harus lewat soft delete yang disengaja, untuk mencegah kehilangan data percakapan/audit secara tidak sengaja.
-- Data pelanggan (`conversations`, `messages`) tunduk pada kebijakan retensi yang masih terbuka di 02-PRD.md §12.
+- **Kebijakan retensi data pelanggan (diputuskan 31 Jul 2026, PRD §12): anonimkan, jangan hapus.** Percakapan yang menganggur lebih lama dari `CONVERSATION_RETENTION_DAYS` (default 180 hari) diproses job periodik: `customer_name` dikosongkan, `customer_phone` diganti pseudonim `anon:<conversation_id>`, dan `messages.content` dikosongkan. Baris `conversations`/`messages` **tetap ada** sehingga angka volume, latensi, dan fallback untuk periode itu tidak berubah — menghapus baris akan diam-diam menulis ulang analytics tahun lalu setiap job berjalan.
+  - Pseudonim dipakai karena `customer_phone` NOT NULL sekaligus separuh UNIQUE `(outlet_id, customer_phone)`; mengosongkannya akan bertabrakan antar percakapan.
+  - Index parsial `ix_conversations_pending_anonymization` (`WHERE anonymized_at IS NULL`) — job hanya mencari baris yang belum diproses, dan itu jadi minoritas seiring histori menumpuk.
 
 ## 6. Pertanyaan Terbuka
 

@@ -72,16 +72,20 @@ app/
 │   ├── services/          # catalog_resolution.py (override brand→outlet, 14 §5),
 │   │                      # language_detection.py (E5-S3),
 │   │                      # fallback_message.py (teks fallback per bahasa, 08 §2),
+│   │                      # answer_classification.py (heuristik "tidak tahu", 12 §5),
 │   │                      # prompt_safety.py (netralisasi pagar & batas blok, 12 §1.5)
 │   └── errors.py          # EntityNotFound, ScopeViolation, DomainValidationError
 ├── application/
 │   ├── use_cases/
 │   │   ├── messaging/     # handle_incoming_message.py, send_reply.py,
+│   │   │                  # conversations.py (baca thread & pesan, E4-S2),
 │   │   │                  # build_outlet_context.py (blok DATA OUTLET, 12 §2.2),
 │   │   │                  # build_prompt.py (prompt v1), generate_reply.py
 │   │   ├── catalog/       # menus.py, faqs.py, promotions.py (CRUD), scope.py (helper
 │   │   │                  # permission + scope parent brand/outlet)
-│   │   ├── identity/      # authenticate_user.py, refresh_token.py, get_current_user.py
+│   │   ├── analytics/     # summary.py (agregat per outlet + deret harian, E7-S6)
+│   │   ├── identity/      # authenticate_user.py, refresh_token.py, get_current_user.py,
+│   │   │                  # users.py (CRUD user + assignment BM/OM, E2-S4)
 │   │   ├── organization/  # tenants.py, brands.py, outlets.py (CRUD hierarki)
 │   │   └── whatsapp/      # instances.py (register/pair/status/list/delete), monitoring.py
 │   ├── ports/             # repositories.py, whatsapp.py, ai.py, security.py, clock.py,
@@ -107,8 +111,11 @@ app/
 │   └── config.py
 ├── api/
 │   ├── routers/           # auth.py, tenants.py, brands.py, outlets.py, menus.py,
-│   │                      # faqs.py, promotions.py, whatsapp_instances.py, webhooks.py
+│   │                      # faqs.py, promotions.py, users.py, conversations.py,
+│   │                      # analytics.py,
+│   │                      # whatsapp_instances.py, webhooks.py
 │   ├── schemas/           # Pydantic request/response
+│   ├── audit.py           # middleware jejak aksi tulis operator (15 §4)
 │   ├── deps.py            # DI: current_user, request_context, use cases
 │   └── errors.py          # exception handlers
 └── main.py
@@ -117,6 +124,41 @@ tests/
 ├── integration/           # repositories vs Postgres nyata (testcontainers)
 └── api/                   # httpx AsyncClient end-to-end per endpoint
 ```
+
+### 4.1 Struktur `frontend/` (Sprint 6)
+
+Dashboard operator: Next.js App Router + TypeScript + Tailwind, komponen dasar dari shadcn/ui.
+Lapisannya jauh lebih tipis daripada backend karena tidak ada aturan bisnis di sini — server
+tetap satu-satunya penegak (AGENTS §8).
+
+```
+frontend/src/
+├── app/
+│   ├── layout.tsx           # AuthProvider + Toaster, lang="id"
+│   ├── login/page.tsx
+│   └── (dashboard)/         # route group: semua layar butuh sesi
+│       ├── layout.tsx       # DashboardShell (nav ter-filter peran + redirect)
+│       ├── page.tsx         # beranda: kartu sesuai peran
+│       ├── brands/ outlets/ catalog/ whatsapp/ conversations/ analytics/
+├── components/
+│   ├── AuthProvider.tsx     # identitas dari GET /auth/me, bukan dari decode JWT
+│   ├── DashboardShell.tsx   # kerangka + navigasi
+│   ├── LoginForm.tsx, DataState.tsx
+│   └── ui/                  # shadcn/ui (di-copy ke repo, bukan dependensi)
+├── hooks/useApiList.ts      # loading/error/data untuk setiap layar daftar
+├── lib/
+│   ├── api.ts               # SATU-SATUNYA pemanggil fetch (amplop, ApiError, refresh 401)
+│   ├── authService.ts, resourceService.ts
+│   └── permissions.ts       # cermin matriks 15 §2 — presentasi, bukan penegakan
+└── types/                   # auth.ts, api.ts (cermin kontrak 07)
+```
+
+Dua aturan yang menahan bentuknya:
+
+- **Tidak ada `fetch` di komponen.** Semua lewat `lib/api.ts`, supaya amplop 07 §1, `ApiError`, dan refresh token hanya ditulis sekali.
+- **`permissions.ts` adalah presentasi.** Menyembunyikan menu hanya menghemat pengguna dari 403 yang toh tak bisa ditindaklanjuti. Bila berkas itu dan backend berbeda, **backend yang benar** dan berkas itulah bug-nya.
+
+Identitas diambil dari `GET /auth/me`, bukan dari decode JWT di browser: assignment BM/OM di-resolve server per request justru supaya pencabutannya langsung berlaku (15 §3), dan token yang di-decode di sini akan menampilkan scope basi.
 
 ## 5. Contoh Alur: Pesan WhatsApp Masuk
 

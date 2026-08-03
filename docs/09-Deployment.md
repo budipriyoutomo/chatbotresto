@@ -59,6 +59,11 @@ LOG_FORMAT=json                     # json untuk log shipper; text untuk termina
 STALE_INSTANCE_CHECK_INTERVAL_SECONDS=60   # periode watchdog instance WA
 STALE_INSTANCE_THRESHOLD_SECONDS=300       # disconnected lebih lama dari ini → alert (§6)
 
+# Retensi data pelanggan (PRD §12, keputusan 31 Jul 2026)
+CONVERSATION_RETENTION_DAYS=180      # percakapan menganggur lebih lama dari ini → dianonimkan
+RETENTION_CHECK_INTERVAL_SECONDS=3600
+RETENTION_BATCH_SIZE=500             # baris per ronde, supaya satu pass tak menahan transaksi lama
+
 # Integrasi
 OPENROUTER_API_KEY=...
 OPENROUTER_DEFAULT_MODEL=...

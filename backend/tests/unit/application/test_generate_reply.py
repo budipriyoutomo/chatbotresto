@@ -362,3 +362,28 @@ class TestAiFailureMetric:
         await make(FakeAiGateway(fail=True), metrics=metrics).compose(ctx())
 
         assert metrics.measurements == []
+
+
+class TestDeclinedToAnswerIsRecorded:
+    """E7-S6 (keputusan 31 Jul 2026): dinilai sekali saat balasan dibuat, bukan ditebak ulang."""
+
+    async def test_a_refusal_to_invent_is_flagged(self) -> None:
+        ai = FakeAiGateway(text="Maaf, saya tidak memiliki informasi itu.")
+
+        reply = await make(ai).compose(ctx())
+
+        assert reply.declined_to_answer is True
+
+    async def test_a_real_answer_is_not_flagged(self) -> None:
+        ai = FakeAiGateway(text="Es Kopi Susu IDR 24000.00.")
+
+        reply = await make(ai).compose(ctx())
+
+        assert reply.declined_to_answer is False
+
+    async def test_the_fallback_is_not_a_refusal_to_invent(self) -> None:
+        """Fallback berarti model tak pernah menjawab — beda hal, dan sudah dihitung terpisah."""
+        reply = await make(FakeAiGateway(fail=True)).compose(ctx())
+
+        assert reply.text == FALLBACK_TEXT
+        assert reply.declined_to_answer is False

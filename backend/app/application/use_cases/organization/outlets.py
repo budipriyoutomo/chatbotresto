@@ -19,6 +19,7 @@ from app.domain.errors import (
     ResourceConflict,
 )
 from app.domain.value_objects.opening_hours import OpeningHours
+from app.domain.value_objects.role import Role
 from app.domain.value_objects.slug import validate_slug
 from app.domain.value_objects.timezone import validate_timezone
 
@@ -105,7 +106,12 @@ class ListOutlets:
         else:
             scope = ctx.require_tenant_id()
         return await self._outlets.list(
-            scope, brand_id, limit=per_page, offset=(page - 1) * per_page
+            scope,
+            brand_id,
+            limit=per_page,
+            offset=(page - 1) * per_page,
+            only_brand_ids=ctx.brand_ids if ctx.role is Role.BRAND_MANAGER else None,
+            only_ids=ctx.outlet_ids if ctx.role is Role.OUTLET_MANAGER else None,
         )
 
 
@@ -123,8 +129,7 @@ class UpdateOutlet:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, outlet_id: UUID, changes: OutletChanges) -> Outlet:
-        if not ctx.role.can_manage_organization():
-            raise PermissionDenied("role cannot update outlets")
+        _require_outlet_update(ctx, changes)
         outlet = await _load_scoped_outlet(self._outlets, ctx, outlet_id)
         if changes.slug is not None and changes.slug != outlet.slug:
             validate_slug(changes.slug)
@@ -180,6 +185,23 @@ async def _load_scoped_brand_for_write(
     return brand
 
 
+# 15 §2: an outlet_manager may keep their own outlet's day-to-day details current, and
+# nothing else. Renaming, re-slugging, or suspending an outlet stays with SA/TA.
+OUTLET_MANAGER_EDITABLE_FIELDS = frozenset({"opening_hours", "phone"})
+
+
+def _require_outlet_update(ctx: RequestContext, changes: OutletChanges) -> None:
+    if ctx.role.can_manage_organization():
+        return
+    if ctx.role is not Role.OUTLET_MANAGER:
+        raise PermissionDenied("role cannot update outlets")
+    requested = {name for name, value in vars(changes).items() if value is not None}
+    forbidden = requested - OUTLET_MANAGER_EDITABLE_FIELDS
+    if forbidden:
+        # A 403 about *fields*, not about the row: it reveals the rule, not the data.
+        raise PermissionDenied(f"outlet_manager cannot change: {', '.join(sorted(forbidden))}")
+
+
 async def _load_scoped_outlet(
     outlets: OutletRepository, ctx: RequestContext, outlet_id: UUID
 ) -> Outlet:
@@ -188,5 +210,10 @@ async def _load_scoped_outlet(
     else:
         outlet = await outlets.get(ctx.require_tenant_id(), outlet_id)
     if outlet is None:
+        raise EntityNotFound("outlet not found")
+    # Inside the tenant but outside the assignment is still 404, never 403 (07 §1).
+    if ctx.role is Role.BRAND_MANAGER and outlet.brand_id not in ctx.brand_ids:
+        raise EntityNotFound("outlet not found")
+    if ctx.role is Role.OUTLET_MANAGER and outlet.id not in ctx.outlet_ids:
         raise EntityNotFound("outlet not found")
     return outlet

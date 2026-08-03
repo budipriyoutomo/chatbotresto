@@ -9,7 +9,17 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.db.base import Base
@@ -36,6 +46,8 @@ class ConversationModel(Base, TimestampMixin):
     last_message_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # NULL until the retention job has stripped the customer identifiers (PRD §12).
+    anonymized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MessageModel(Base):
@@ -58,6 +70,9 @@ class MessageModel(Base):
     wa_message_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     ai_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     ai_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    declined_to_answer: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

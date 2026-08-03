@@ -39,6 +39,16 @@
 - Pengecualian yang disengaja: `UserRepository.get()` tidak menerima `tenant_id`. Lookup inilah yang **menetapkan** tenant untuk sebuah request (dan SUPER_ADMIN tidak punya tenant untuk difilter), jadi id-nya selalu datang dari JWT bertanda tangan, tidak pernah dari URL. Dipatok oleh test di `tests/integration/test_repositories.py`.
 - Coverage bukan target angka buta, tapi CI menampilkan laporan; penurunan drastis harus dijelaskan di PR.
 
+### 5.1 Testing frontend (Sprint 6)
+
+- Framework: **Vitest** + **@testing-library/react** (`jsdom`), dijalankan `npm test` di `frontend/`. Quality gate frontend: `npm run check` = `lint` + `typecheck` + `test`.
+- Yang diuji, berurut kepentingannya:
+  1. **`src/lib/api.ts`** — amplop sukses/error 07 §1, `ApiError` (kode + status), body non-amplop (mis. HTML 502 dari proxy), jaringan mati, dan refresh-sekali-lalu-ulang pada 401. Ini satu-satunya pintu ke backend, jadi bug di sini muncul di semua layar.
+  2. **`src/lib/permissions.ts`** — cerminan matriks 15 §2. Test ini yang menahan menu melenceng dari matriks backend.
+  3. **Komponen** — perilaku yang terlihat pengguna, bukan detail implementasi: query pakai peran/label (`getByRole`, `getByLabelText`), bukan class atau test-id.
+- **Jangan** menduplikasi validasi API di test frontend. Aturan harga/slug/timezone milik backend (07 §4); yang diuji di sini adalah bahwa pesan error dari API ditampilkan apa adanya.
+- `vitest.setup.ts` membersihkan stub global tiap test — stub `fetch` yang bocor membuat test *berikutnya* lulus karena alasan yang salah.
+
 ## 6. Error Handling & Logging
 
 - Error domain memakai hierarki exception di `domain/errors.py`; jangan lempar `Exception` telanjang, jangan `except Exception: pass`.

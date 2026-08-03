@@ -1,4 +1,14 @@
-"""The four fixed RBAC roles (15-RBAC.md §1) and their coarse capabilities."""
+"""The four fixed RBAC roles (15-RBAC.md §1) and their coarse capabilities.
+
+These predicates answer only the **permission** half of 15 §3 — "may this role do this kind of
+thing at all", which fails with 403. The **scope** half — "is this particular row inside the
+caller's tenant/brand/outlet" — belongs to the use cases and fails with 404, because a 403
+would already confirm the row exists (07 §1).
+
+Two predicates are deliberately kept apart even where they currently return the same answer:
+``can_manage_organization`` and ``can_manage_users``. User administration is how privilege
+itself is granted, so widening one must never silently widen the other.
+"""
 
 from enum import StrEnum
 
@@ -19,14 +29,33 @@ class Role(StrEnum):
         return self is Role.SUPER_ADMIN
 
     def can_manage_organization(self) -> bool:
-        """Create/update/delete brands, outlets, and users: SA or TA (15 §2)."""
+        """Create/update/delete brands and outlets: SA or TA (15 §2)."""
         return self in (Role.SUPER_ADMIN, Role.TENANT_ADMIN)
 
-    def can_manage_catalog(self) -> bool:
-        """Create/update/delete menus, FAQs, and promotions.
+    def can_manage_users(self) -> bool:
+        """Create/update/delete users and their assignments: SA or TA only (15 §2)."""
+        return self in (Role.SUPER_ADMIN, Role.TENANT_ADMIN)
 
-        MVP scope is SA/TA only (15 §3 "Fase MVP"); the per-assignment BM/OM rights of the
-        matrix in 15 §2 arrive with E3-S4 and widen exactly this predicate — reads stay open
-        to every role within its tenant.
+    def can_read_brands(self) -> bool:
+        """Read brands: everyone except outlet_manager, who works below brand level (15 §2)."""
+        return self is not Role.OUTLET_MANAGER
+
+    def can_manage_brand_catalog(self) -> bool:
+        """Write catalog rows that belong to a brand (``outlet_id IS NULL``) — SA/TA/BM (15 §2).
+
+        Brand-level rows are the shared definition every outlet inherits, so an outlet manager
+        may read them but never edit them; local deviation is expressed as an outlet row.
+        """
+        return self in (Role.SUPER_ADMIN, Role.TENANT_ADMIN, Role.BRAND_MANAGER)
+
+    def can_manage_outlet_catalog(self) -> bool:
+        """Write catalog rows that belong to an outlet — every role, within its scope (15 §2)."""
+        return True
+
+    def can_manage_whatsapp(self) -> bool:
+        """Register/pair/delete WhatsApp instances: SA/TA only.
+
+        Moving a number rewrites the phone→tenant mapping, the most sensitive row in the
+        system (14 §4, AGENTS §7 #3).
         """
         return self in (Role.SUPER_ADMIN, Role.TENANT_ADMIN)

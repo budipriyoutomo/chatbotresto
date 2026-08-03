@@ -26,6 +26,7 @@ from app.infrastructure.security.token_service import JwtTokenService
 from app.main import create_app
 from tests.fakes import (
     FakeAiGateway,
+    FakeAnalyticsRepository,
     FakeBrandRepository,
     FakeClock,
     FakeConversationRepository,
@@ -116,6 +117,7 @@ class Harness:
     ai: FakeAiGateway
     conversations: FakeConversationRepository
     messages: FakeMessageRepository
+    analytics: FakeAnalyticsRepository
     reply_throttle: FakeReplyThrottle
     webhook_throttle: FakeWebhookThrottle
     dispatcher: HarnessReplyDispatcher
@@ -154,6 +156,7 @@ async def api() -> AsyncIterator[Harness]:
     ai = FakeAiGateway()
     conversations = FakeConversationRepository()
     messages = FakeMessageRepository()
+    analytics = FakeAnalyticsRepository()
     reply_throttle = FakeReplyThrottle()
     webhook_throttle = FakeWebhookThrottle()
     metrics = FakeMetricsSink()
@@ -178,6 +181,7 @@ async def api() -> AsyncIterator[Harness]:
     app.dependency_overrides[deps.get_reply_dispatcher] = lambda: dispatcher
     app.dependency_overrides[deps.get_webhook_throttle] = lambda: webhook_throttle
     app.dependency_overrides[deps.get_metrics] = lambda: metrics
+    app.dependency_overrides[deps.get_analytics_repo] = lambda: analytics
     app.dependency_overrides[deps.get_secret_generator] = lambda: FakeSecretGenerator()
     app.dependency_overrides[deps.get_webhook_url] = lambda: WEBHOOK_URL
     app.dependency_overrides[deps.get_throttle] = lambda: throttle
@@ -201,6 +205,7 @@ async def api() -> AsyncIterator[Harness]:
             ai,
             conversations,
             messages,
+            analytics,
             reply_throttle,
             webhook_throttle,
             dispatcher,

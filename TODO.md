@@ -37,7 +37,8 @@ Exit: `docker compose up` → login → CRUD tenant/brand/outlet via API oleh SA
 - [x] **E2-S2** (M, F10) CRUD brand dalam tenant — slug unik per tenant (409), scope tenant
 - [x] **E2-S3** (M, F10) CRUD outlet + jam buka & timezone — validasi opening_hours, default Asia/Jakarta
 
-**Status quality gate lokal (31 Jul 2026):** ruff ✅ · mypy strict ✅ · pytest 479 passed, 25 skipped ✅ · coverage 86% tanpa test integrasi (25 test Docker-gated ter-skip).
+**Status quality gate lokal (31 Jul 2026):** backend ruff ✅ · mypy strict ✅ · pytest 607 passed, 32 skipped ✅ · coverage 86% tanpa test integrasi.
+Frontend: eslint ✅ · tsc ✅ · vitest 36 passed ✅ · `next build` ✅. Jalankan keduanya: `make check-all`.
 **Sudah terverifikasi (27 Jul 2026):** 20 test integrasi repo+seed hijau vs Postgres nyata via testcontainers
 (`TESTCONTAINERS_RYUK_DISABLED=true pytest tests/integration` — tanpa flag ini ryuk sering gagal port-mapping di Windows).
 Skema di test dibuat lewat `Base.metadata.create_all`, **bukan** migrasi.
@@ -170,36 +171,108 @@ Legenda tambahan: `[→]` dipindahkan ke sprint lain.
 
 ---
 
-## Sprint 5 — Admin API Lengkap + RBAC Penuh `[ ]`
+## Sprint 5 — Admin API Lengkap + RBAC Penuh `[x]` (kode selesai)
 Exit: test matriks permission per peran hijau; "OM outlet A tak lihat outlet B" terbukti.
+✅ Exit tercapai: `tests/unit/application/test_permission_matrix.py` (29 kasus) + sapuan isolasi
+Sprint 4. "OM outlet A tak lihat outlet B" dibuktikan di matriks itu dan di e2e conversations.
 
 - [ ] Pindahkan login/reply/webhook throttle dari in-memory ke Redis — *dipindahkan dari Sprint 4 (31 Jul 2026)*. Butuh persetujuan dependensi `redis` di `pyproject.toml`; sudah disetujui untuk dibahas di sprint ini. Satu implementasi fixed-window sudah terpusat di `infrastructure/messaging/throttle.py`, jadi yang berubah hanya backendnya + fallback ke in-memory saat `REDIS_URL` kosong. Syarat backend benar-benar stateless (AGENTS §10 #14)
-- [ ] **E2-S4** (2, F9) CRUD user tenant + assignment BM/OM — TA tak bisa buat SA, assignment dalam tenant (15 §1)
-- [ ] **E2-S5** (2, F9) Tegakkan matriks permission 4 peran — scope violation → 404 (15 §2)
-- [ ] **E3-S4** (2, F8) OM kelola katalog lokal outlet sendiri saja (15 §2)
-- [ ] **E4-S2** (2, F6) Conversations API read-only — sort last_message_at (07 §6)
-- [ ] Audit log aksi tulis (15 §4)
+- [x] **E2-S4** (2, F9) CRUD user tenant + assignment BM/OM — TA tak bisa buat SA, assignment dalam tenant (15 §1)
+  - [x] Use case CRUD + `_AssignmentResolver`; assignment lintas tenant → 404, tak cocok peran → 400, email duplikat → 409, password < 12 → 400
+  - [x] `tenant_id` di body **diabaikan** untuk TA (bukan ditolak — menolak justru mengundang penebakan tenant); hanya SA yang boleh menyebut tenant
+  - [x] Endpoint `/users` + `UserRead` tanpa field `password_hash` sama sekali (struktural, bukan sekadar kebiasaan)
+  - [x] Repo: `get_in_tenant()`, `list()`, `update()`, `set_*_assignments()` (delete-then-insert — set adalah satuan kebenarannya)
+- [x] **E2-S5** (2, F9) Tegakkan matriks permission 4 peran — scope violation → 404 (15 §2)
+  - [x] Predikat peran dipecah: `can_manage_users`, `can_read_brands`, `can_manage_brand_catalog`, `can_manage_outlet_catalog`, `can_manage_whatsapp` (lihat 15 §3.1)
+  - [x] Read ber-scope: brand `only_ids`, outlet `only_brand_ids`/`only_ids`; **himpunan kosong ≠ tanpa filter** — jarak antara nol dan semua
+  - [x] OM update outlet terbatas `opening_hours` + `phone`; field lain → 403 tentang *field*, bukan tentang baris
+  - [x] OM baca instance WA hanya outlet-nya → di luar itu 404 (mapping nomor→tenant tak boleh terkonfirmasi)
+- [x] **E3-S4** (2, F8) OM kelola katalog lokal outlet sendiri saja (15 §2)
+  - [x] `require_catalog_writer(ctx)` → `require_catalog_write(ctx, brand_id, outlet_id)` — gerbang **sadar-target**, jalan setelah baris diketahui karena izinnya bergantung pada baris mana
+  - [x] Baris brand: SA/TA/BM (BM hanya brand yang di-assign); OM baca saja → 403 bila menulis. Baris outlet: OM boleh, hanya outlet-nya
+- [x] **E4-S2** (2, F6) Conversations API read-only — sort last_message_at (07 §6)
+  - [x] `GET /conversations` (filter outlet/status/q, urut `last_message_at` desc) + `/{id}` + `/{id}/messages` (paged, **terlama dulu** — transkrip dibaca maju)
+  - [x] Pencarian `q` hanya nomor & nama pelanggan, **bukan isi pesan** (privasi, 15 §5); wildcard LIKE di-escape
+  - [x] Scope BM: assignment brand di-resolve jadi daftar outlet **per request** — cabut brand, request berikutnya langsung menyempit
+  - [x] Tak ada use case tulis sama sekali untuk resource ini (bukan sekadar endpoint yang belum dipasang) — dijaga test 405
+- [x] Audit log aksi tulis (15 §4)
+  - [x] **Middleware**, bukan dekorator per-endpoint — persis pola yang 15 §3 peringatkan: endpoint baru yang lupa dekorator akan diam-diam tak terekam
+  - [x] Percobaan gagal & tanpa auth ikut dicatat (upaya menyentuh tenant lain lebih menarik daripada yang berhasil); body request tidak pernah masuk baris log
+  - [x] Webhook dikecualikan — trafik mesin, dan volumenya akan menenggelamkan jejak operator
+  - [ ] ⚠️ Masih baris log, belum tabel `audit_logs` — sesuai rencana MVP (06 §6 menunda tabelnya ke Fase 2)
 
 ---
 
-## Sprint 6 — Dashboard Web `[ ]` (frontend mulai di sini)
+## Sprint 6 — Dashboard Web `[x]` (kode selesai)
 Exit: TA onboarding brand+outlet+menu lengkap tanpa sentuh API manual.
+⚠️ Exit belum bisa **diklaim**: alurnya ada (brand → outlet → menu semua punya layar + form),
+tapi belum pernah dijalankan lawan backend hidup — sama seperti utang verifikasi Sprint 2–3.
 
-- [ ] Scaffold `frontend/` — Next.js App Router + TS, `src/lib/api.ts` (semua fetch lewat sini)
-- [ ] **E7-S2** (2, F9) Login + navigasi sesuai peran — tampilkan hanya scope user
-- [ ] **E7-S3** (2, F8) Kelola katalog lewat UI — 4 layar inti, validasi = API
-- [ ] **E7-S4** (2, F1) Pairing & pantau nomor WA lewat UI — QR + status real-time
-- [ ] **E7-S5** (2, F6) Baca percakapan lewat UI — read-only + pencarian sederhana
+**Keputusan stack (31 Jul 2026, disetujui user):** Tailwind + shadcn/ui, Vitest + Testing Library.
+shadcn/ui menyalin komponen ke repo (`src/components/ui/`), bukan dependensi paket.
+
+- [x] Scaffold `frontend/` — Next.js 16 App Router + TS + Tailwind v4 + Vitest, `src/lib/api.ts`
+  - [x] `src/lib/api.ts` sebagai **satu-satunya** pemanggil fetch: amplop 07 §1, `ApiError` (kode+status), body non-amplop (HTML 502 dari proxy) tetap jadi `ApiError`, jaringan mati → `NETWORK_ERROR`, refresh-sekali-lalu-ulang pada 401 (dan refresh sendiri tak pernah me-refresh)
+  - [x] `npm run check` = lint + typecheck + test; `npm run build` hijau (7 rute)
+  - [ ] ⚠️ Token disimpan di `localStorage` — trade-off MVP yang disengaja; alternatifnya (cookie httpOnly) butuh backend same-site atau skema CSRF. Ditinjau bersama SSO/2FA (15 §5)
+- [x] **E7-S2** (2, F9) Login + navigasi sesuai peran — tampilkan hanya scope user
+  - [x] Identitas dari `GET /auth/me`, **bukan** decode JWT di browser — assignment di-resolve server per request supaya pencabutannya langsung berlaku (15 §3)
+  - [x] `permissions.ts` cermin matriks 15 §2 + test; OM tak melihat menu Brand
+  - [x] Login menampilkan satu pesan generik seperti API-nya (07 §3) — tak pernah membocorkan mana yang salah
+- [x] **E7-S3** (2, F8) Kelola katalog lewat UI — validasi = API
+  - [x] Pembeda baris brand vs baris outlet terlihat (badge); OM tak ditawari opsi "semua outlet brand" (E3-S4)
+  - [x] Validasi **tidak** diduplikasi di browser — pesan error API ditampilkan apa adanya
+- [x] **E7-S4** (2, F1) Pairing & pantau nomor WA lewat UI — QR + status
+  - [x] Polling 10 detik dan **hanya** selagi QR tampil — tab menganggur tak menghantam API
+  - [ ] ⚠️ "Real-time" = polling, bukan socket; backend belum punya kanal push
+- [x] **E7-S5** (2, F6) Baca percakapan lewat UI — read-only + pencarian
+  - [x] Tidak ada kotak tulis sama sekali (handoff = F13, di luar MVP); balasan fallback terlihat sebagai `fallback` alih-alih nama model (E4-S3)
+- [x] Layar brand & outlet (syarat exit criteria onboarding, di luar E7-S2..S5)
+- [ ] UI pengguna (`/users`) — API-nya sudah ada (E2-S4) tapi layarnya **di luar backlog Sprint 6**; sengaja tidak ditaruh di nav supaya tak jadi tautan mati
+- [ ] ⚠️ `npm audit`: 3 high di dependensi bawaan Next 16 (postcss, sharp). `audit fix --force` menurunkan ke next@9 — **jangan**. Tunggu rilis Next yang memutakhirkannya
 
 ---
 
-## Sprint 7 — Pilot & Fondasi Fase 2 `[ ]`
+## Sprint 7 — Pilot & Fondasi Fase 2 `[~]`
 Exit: laporan pilot + backlog Fase 2 terprioritisasi.
+⚠️ Sprint ini beda sifatnya: hanya satu item yang murni tugas kode. Sisanya butuh deployment
+nyata, persetujuan dependensi, atau keputusan produk.
 
-- [ ] Pilot 1–2 outlet nyata + feedback loop harian
-- [ ] **E7-S6** (3, F12) Analytics dasar — volume, rasio "tidak tahu", latensi per outlet (03 §10)
-- [ ] Spike RAG — prototipe pgvector + chunking di staging, timebox (13 §8 langkah 1–3)
-- [ ] Naikkan keputusan tertunda — retensi data, tenant suspended, kebijakan eskalasi (PRD §12)
+- [ ] **Pilot 1–2 outlet nyata + feedback loop harian** — **TERBLOKIR**, bukan belum dikerjakan.
+  Butuh WUZAPI + OpenRouter sungguhan dan `docker compose up` yang belum pernah dijalankan
+  (utang Sprint 1–3). Tidak ada kode yang bisa membuka blokir ini
+- [x] **E7-S6** (3, F12) Analytics dasar — volume, rasio "tidak tahu", latensi per outlet (03 §10)
+  - [x] `GET /analytics/outlets` + `/analytics/daily`; agregasi di DB (satu query per endpoint), bukan dengan menarik pesan ke Python
+  - [x] Scope per assignment seperti conversations (15 §2); himpunan kosong = tak melihat apa pun, bukan melihat semua
+  - [x] Rentang waktu: default 30 hari, wajib tz-aware (naive → 400), maksimal 366 hari supaya satu tahun nyasar tak jadi table scan
+  - [x] Layar `/analytics` di dashboard — rasio selalu ditampilkan bersama pencacahnya ("10% (2 dari 20)")
+  - [x] Test integrasi vs Postgres nyata termasuk isolasi tenant (Docker-gated)
+  - [ ] ⚠️ **`unknown_rate` hanya perkiraan.** Tidak ada kolom yang merekam bahwa model menolak
+    menjawab, jadi dipulihkan lewat pencocokan frasa (`domain/services/answer_classification.py`).
+    Parafrase tak terdaftar tidak terhitung — penurunan angka bisa berarti model mengubah
+    kata-katanya, bukan makin jarang menyerah. Dua opsi versi akurat ada di 12 §5, keduanya
+    **butuh keputusan produk**
+- [→] **Spike RAG** — **ditunda (keputusan 31 Jul 2026)** sampai WUZAPI/OpenRouter nyata
+  terverifikasi dan pilot jalan. Alasannya: RAG menambah sumber data ke prompt yang jalur
+  dasarnya sendiri belum pernah diuji lawan model sungguhan — menumpuk yang belum terbukti di
+  atas yang belum terbukti. Nol dependensi baru ditambahkan
+- [x] **Naikkan keputusan tertunda** — diangkat & **dijawab user 31 Jul 2026**:
+  - [x] **Retensi: anonimkan setelah 180 hari menganggur, baris tetap disimpan.** Migrasi `0002`
+    (`conversations.anonymized_at` + index parsial), use case `AnonymizeOldConversations`, job
+    periodik di lifespan. Pseudonim `anon:<id>` dipakai karena `customer_phone` NOT NULL sekaligus
+    separuh UNIQUE; isi pesan ikut dikosongkan — thread yang pesannya masih menyebut nama
+    pelanggan bukan thread anonim
+  - [x] **Rasio "tidak tahu": kolom boolean.** `messages.declined_to_answer` ditulis saat balasan
+    dibuat; analytics menjumlahkan kolom, bukan mencocokkan teks saat query. ⚠️ Yang membaik
+    adalah **stabilitas antar periode** (histori tak lagi ditulis ulang tiap daftar frasa berubah),
+    **bukan** ketepatan penilainya — masih heuristik kata, jadi `unknown_rate_is_approximate`
+    tetap `true` (12 §5)
+  - [x] **Eskalasi (F13): prioritas 1 Fase 2.** Dirinci jadi E8-S1..S4 di 17-Backlog, urutan
+    disarankan S1 → S4 → S2 → S3 — S4 (stop balas otomatis saat dieskalasi) sengaja mendahului
+    notifikasi, karena AI dan staf membalas bersamaan lebih buruk daripada tak ada eskalasi
+  - [x] **Batas volume per outlet: sudah terjawab Sprint 4** (throttle webhook per instance)
+  - [ ] Kanal notifikasi untuk E8-S2 belum diputuskan — perlu keputusan sendiri sebelum story itu jalan
+  - [ ] Model bisnis/pricing tetap terbuka (PRD §12) — di luar cakupan MVP
 
 ---
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.user import User
@@ -58,10 +58,62 @@ class SqlAlchemyUserRepository:
             return None
         return _to_entity(model)
 
+    async def get_in_tenant(self, tenant_id: UUID, user_id: UUID) -> User | None:
+        stmt = select(UserModel).where(
+            UserModel.id == user_id,
+            UserModel.tenant_id == tenant_id,
+            UserModel.deleted_at.is_(None),
+        )
+        model = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_entity(model) if model is not None else None
+
     async def get_by_email(self, email: str) -> User | None:
         stmt = select(UserModel).where(UserModel.email == email, UserModel.deleted_at.is_(None))
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_entity(model) if model is not None else None
+
+    async def list(self, tenant_id: UUID, limit: int, offset: int) -> tuple[list[User], int]:
+        conds = [UserModel.tenant_id == tenant_id, UserModel.deleted_at.is_(None)]
+        total = (
+            await self._session.execute(select(func.count()).select_from(UserModel).where(*conds))
+        ).scalar_one()
+        stmt = select(UserModel).where(*conds).order_by(UserModel.email).limit(limit).offset(offset)
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_entity(m) for m in rows], int(total)
+
+    async def update(self, user: User) -> User:
+        model = await self._session.get(UserModel, user.id)
+        if model is None:  # pragma: no cover - the caller loaded it moments ago
+            raise ValueError("user disappeared")
+        model.email = user.email
+        model.password_hash = user.password_hash
+        model.full_name = user.full_name
+        model.role = user.role.value
+        model.is_active = user.is_active
+        model.deleted_at = user.deleted_at
+        await self._session.flush()
+        await self._session.refresh(model)
+        return _to_entity(model)
+
+    async def set_brand_assignments(self, user_id: UUID, brand_ids: frozenset[UUID]) -> None:
+        await self._replace_assignments(UserBrandAssignment, "brand_id", user_id, brand_ids)
+
+    async def set_outlet_assignments(self, user_id: UUID, outlet_ids: frozenset[UUID]) -> None:
+        await self._replace_assignments(UserOutletAssignment, "outlet_id", user_id, outlet_ids)
+
+    async def _replace_assignments(
+        self,
+        model: type[UserBrandAssignment] | type[UserOutletAssignment],
+        column: str,
+        user_id: UUID,
+        ids: frozenset[UUID],
+    ) -> None:
+        """Delete-then-insert: the set is the unit of truth, so a diff would only add a way for
+        a revoked assignment to survive."""
+        await self._session.execute(delete(model).where(model.user_id == user_id))
+        for value in ids:
+            self._session.add(model(user_id=user_id, **{column: value}))
+        await self._session.flush()
 
     async def touch_last_login(self, user_id: UUID, when: datetime) -> None:
         await self._session.execute(

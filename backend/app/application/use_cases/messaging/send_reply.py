@@ -85,6 +85,7 @@ class SendWhatsappReply:
                 wa_message_id=wa_message_id,
                 ai_model=reply.ai_model,
                 ai_latency_ms=reply.ai_latency_ms,
+                declined_to_answer=reply.declined_to_answer,
                 created_at=now,
             )
         )

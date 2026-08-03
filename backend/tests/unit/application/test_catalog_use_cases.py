@@ -168,8 +168,8 @@ class TestCreateMenuItem:
                 ),
             )
 
-    @pytest.mark.parametrize("ctx", [BM, OM])
-    async def test_bm_and_om_cannot_manage_catalog_in_mvp(self, ctx: RequestContext) -> None:
+    async def test_outlet_manager_cannot_write_a_brand_level_row(self) -> None:
+        """E3-S4 / 15 §2: baris brand adalah definisi bersama — OM hanya boleh membacanya."""
         brand = brand_of()
 
         with pytest.raises(PermissionDenied):
@@ -178,7 +178,19 @@ class TestCreateMenuItem:
                 FakeBrandRepository([brand]),
                 FakeOutletRepository(),
                 FakeClock(),
-            ).execute(ctx, NewMenuItem(brand_id=brand.id, name="X", price=Decimal("1000")))
+            ).execute(OM, NewMenuItem(brand_id=brand.id, name="X", price=Decimal("1000")))
+
+    async def test_brand_manager_without_that_brand_assigned_is_404(self) -> None:
+        """Perannya boleh menulis baris brand; brand ini bukan miliknya → 404, bukan 403."""
+        brand = brand_of()
+
+        with pytest.raises(EntityNotFound):
+            await CreateMenuItem(
+                FakeMenuRepository(),
+                FakeBrandRepository([brand]),
+                FakeOutletRepository(),
+                FakeClock(),
+            ).execute(BM, NewMenuItem(brand_id=brand.id, name="X", price=Decimal("1000")))
 
     async def test_negative_price_is_rejected(self) -> None:
         brand = brand_of()
@@ -345,12 +357,12 @@ class TestWriteMenuItems:
                 TA_B, item_id, MenuItemChanges(name="dibajak")
             )
 
-    async def test_bm_cannot_update(self) -> None:
+    async def test_bm_outside_their_assignment_is_404(self) -> None:
         brand = brand_of()
         menus = FakeMenuRepository()
         item_id = await self._item(menus, brand)
 
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(EntityNotFound):
             await UpdateMenuItem(menus, FakeClock()).execute(BM, item_id, MenuItemChanges(name="x"))
 
     async def test_delete_is_soft_and_hides_the_row(self) -> None:
@@ -363,12 +375,12 @@ class TestWriteMenuItems:
         with pytest.raises(EntityNotFound):
             await GetMenuItem(menus).execute(TA, item_id)
 
-    async def test_bm_cannot_delete(self) -> None:
+    async def test_bm_outside_their_assignment_cannot_delete(self) -> None:
         brand = brand_of()
         menus = FakeMenuRepository()
         item_id = await self._item(menus, brand)
 
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(EntityNotFound):
             await DeleteMenuItem(menus, FakeClock()).execute(BM, item_id)
 
 
@@ -402,10 +414,10 @@ class TestFaqs:
 
         assert [f.question for f in items] == ["Aktif?"]
 
-    async def test_bm_cannot_create(self) -> None:
+    async def test_bm_outside_their_assignment_cannot_create(self) -> None:
         brand = brand_of()
 
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(EntityNotFound):
             await CreateFaq(
                 FakeFaqRepository(),
                 FakeBrandRepository([brand]),
@@ -570,12 +582,12 @@ class TestPromotions:
         assert updated.starts_at == datetime(2026, 7, 5, tzinfo=UTC)
         assert updated.terms == "Maksimal 1x per pelanggan"
 
-    async def test_bm_cannot_create_and_scope_violation_is_404(self) -> None:
+    async def test_bm_outside_assignment_and_scope_violation_are_both_404(self) -> None:
         brand = brand_of()
         brand_b = brand_of(TENANT_B, slug="lain")
         promos = FakePromotionRepository()
 
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(EntityNotFound):
             await CreatePromotion(
                 promos, FakeBrandRepository([brand]), FakeOutletRepository(), FakeClock()
             ).execute(BM, self._new(brand))

@@ -32,6 +32,7 @@ from app.application.use_cases.messaging.build_prompt import build_prompt
 from app.application.use_cases.messaging.handle_incoming_message import ReplyContext
 from app.domain.entities.message import Message
 from app.domain.errors import AiGenerationFailed, EntityNotFound
+from app.domain.services.answer_classification import looks_like_dont_know
 from app.domain.services.fallback_message import fallback_text
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,9 @@ class ComposedReply:
     text: str
     ai_model: str | None = None
     ai_latency_ms: int | None = None
+    # E7-S6: the model answered but declined to invent (12 §2.1 rule 2). Judged once, here,
+    # so analytics counts a recorded fact instead of re-reading the text later.
+    declined_to_answer: bool = False
 
 
 class ReplyComposer(Protocol):
@@ -135,7 +139,12 @@ class GenerateAiReply:
                 tags = {"tenant_id": str(ctx.tenant_id), "outlet_id": str(ctx.outlet_id)}
                 self._metrics.increment(AI_SUCCESS, model=completion.model, **tags)
                 self._metrics.observe(AI_LATENCY_MS, float(completion.latency_ms), **tags)
-                return ComposedReply(text, completion.model, completion.latency_ms)
+                return ComposedReply(
+                    text,
+                    completion.model,
+                    completion.latency_ms,
+                    declined_to_answer=looks_like_dont_know(text),
+                )
             except AiGenerationFailed:
                 if attempt == self._max_retries:
                     raise

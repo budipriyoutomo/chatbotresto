@@ -24,4 +24,7 @@ class Message:
     wa_message_id: str | None = None
     ai_model: str | None = None
     ai_latency_ms: int | None = None
+    # E7-S6: recorded when the model answered but declined to invent (12 §2.1 rule 2). Written
+    # at generation time so analytics counts a fact rather than re-guessing from the text.
+    declined_to_answer: bool = False
     created_at: datetime | None = None

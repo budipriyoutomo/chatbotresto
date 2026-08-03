@@ -15,7 +15,7 @@ from app.application.ports.repositories import (
     OutletRepository,
 )
 from app.application.use_cases.catalog.scope import (
-    require_catalog_writer,
+    require_catalog_write,
     resolve_catalog_parent,
     resolve_list_scope,
 )
@@ -62,10 +62,10 @@ class CreateMenuItem:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, data: NewMenuItem) -> MenuItem:
-        require_catalog_writer(ctx)
         parent = await resolve_catalog_parent(
             self._brands, self._outlets, ctx, data.brand_id, data.outlet_id
         )
+        require_catalog_write(ctx, parent.brand_id, parent.outlet_id)
         now = self._clock.now()
         item = MenuItem(
             id=uuid4(),
@@ -116,8 +116,8 @@ class UpdateMenuItem:
     async def execute(
         self, ctx: RequestContext, menu_id: UUID, changes: MenuItemChanges
     ) -> MenuItem:
-        require_catalog_writer(ctx)
         item = await _load_scoped(self._menus, ctx, menu_id)
+        require_catalog_write(ctx, item.brand_id, item.outlet_id)
         if changes.price is not None or changes.currency is not None:
             item.price = Money(
                 changes.price if changes.price is not None else item.price.amount,
@@ -143,8 +143,8 @@ class DeleteMenuItem:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, menu_id: UUID) -> None:
-        require_catalog_writer(ctx)
         item = await _load_scoped(self._menus, ctx, menu_id)
+        require_catalog_write(ctx, item.brand_id, item.outlet_id)
         now = self._clock.now()
         item.deleted_at = now
         item.updated_at = now

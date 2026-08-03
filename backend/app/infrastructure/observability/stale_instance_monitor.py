@@ -5,21 +5,18 @@ a disconnected outlet number could sit unnoticed. This runs it on a loop as a ba
 for the life of the process and turns each finding into the ``whatsapp_instance_stale`` counter,
 which 09 §6 alerts on.
 
-Two properties matter more than the schedule itself:
-
-* **it must not die.** A transient DB error inside one round would otherwise end monitoring
-  silently for the rest of the process — the worst possible failure for a watchdog.
-* **it must stop on shutdown.** Cancellation propagates, so lifespan can await it.
+The loop itself lives in ``infrastructure/scheduling/periodic.py`` — shared with the retention
+job, so "a bad round must not kill the watchdog" is guaranteed in one place rather than two.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 
 from app.application.ports.metrics import WHATSAPP_INSTANCE_STALE, MetricsSink
 from app.domain.entities.whatsapp_instance import WhatsappInstance
+from app.infrastructure.scheduling.periodic import PeriodicTask
 
 logger = logging.getLogger(__name__)
 
@@ -40,35 +37,21 @@ class StaleInstanceMonitor:
     ) -> None:
         self._detect = detect
         self._metrics = metrics
-        self._interval = interval_seconds
-        self._tick = asyncio.Event()
-        self._ticks = 0
+        self._task = PeriodicTask(
+            "stale whatsapp instance check", self._check, interval_seconds=interval_seconds
+        )
 
     async def run_forever(self) -> None:
-        while True:
-            await self._run_once()
-            self._ticks += 1
-            self._tick.set()
-            self._tick.clear()
-            await asyncio.sleep(self._interval)
+        await self._task.run_forever()
 
-    async def _run_once(self) -> None:
-        try:
-            stale = await self._detect()
-        except Exception:
-            # Never re-raise: one bad round must not end the watchdog (see module docstring).
-            logger.exception("stale whatsapp instance check failed; will retry next interval")
-            return
-        for instance in stale:
+    async def ticked(self, rounds: int) -> None:
+        await self._task.ticked(rounds)
+
+    async def _check(self) -> None:
+        for instance in await self._detect():
             self._metrics.increment(
                 WHATSAPP_INSTANCE_STALE,
                 tenant_id=str(instance.tenant_id),
                 outlet_id=str(instance.outlet_id),
                 instance_id=str(instance.id),
             )
-
-    async def ticked(self, rounds: int) -> None:
-        """Wait until at least ``rounds`` checks have completed — a seam for tests, so they can
-        assert on real loop behaviour instead of on a single hand-called round."""
-        while self._ticks < rounds:
-            await self._tick.wait()

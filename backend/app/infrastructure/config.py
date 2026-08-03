@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     # disconnection has to last before it counts (09 §6 says 5 minutes).
     stale_instance_check_interval_seconds: int = 60
     stale_instance_threshold_seconds: int = 300
+    # Retensi data pelanggan (PRD §12, keputusan 31 Jul 2026): percakapan yang menganggur
+    # lebih lama dari ini dianonimkan — barisnya tetap ada supaya histori tetap terhitung.
+    conversation_retention_days: int = 180
+    retention_check_interval_seconds: int = 3600
+    retention_batch_size: int = 500
 
     # Public origin of this API — WUZAPI must be able to reach {public_base_url}/api/v1/webhooks/…
     public_base_url: str = "http://localhost:8000"

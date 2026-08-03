@@ -12,6 +12,7 @@ from uuid import UUID
 from app.application.context import RequestContext
 from app.application.ports.repositories import BrandRepository, OutletRepository
 from app.domain.errors import DomainValidationError, EntityNotFound, PermissionDenied
+from app.domain.value_objects.role import Role
 
 
 @dataclass(frozen=True)
@@ -21,9 +22,33 @@ class CatalogParent:
     outlet_id: UUID | None
 
 
-def require_catalog_writer(ctx: RequestContext) -> None:
-    if not ctx.role.can_manage_catalog():
-        raise PermissionDenied("role cannot manage catalog entries")
+def require_catalog_write(ctx: RequestContext, brand_id: UUID, outlet_id: UUID | None) -> None:
+    """Gate a write against the row it targets (E3-S4, 15 §2).
+
+    The answer depends on *which* row, not just on the role, so this runs after the target is
+    known. Two levels:
+
+    * **brand row** (``outlet_id is None``) — the shared definition every outlet inherits.
+      SA/TA/BM may write it; an outlet manager may only read it, and expresses local deviation
+      as an outlet row instead.
+    * **outlet row** — SA/TA anywhere in the tenant, BM within their brands, OM within their
+      own outlets.
+
+    Being outside one's assignment raises ``EntityNotFound`` (404), not ``PermissionDenied``:
+    the role is allowed the action in principle, so a 403 would only reveal that the row exists
+    (07 §1). Being the wrong role for the *level* is a genuine 403 — it leaks nothing.
+    """
+    if outlet_id is None and not ctx.role.can_manage_brand_catalog():
+        raise PermissionDenied("role cannot manage brand-level catalog entries")
+
+    if ctx.role is Role.BRAND_MANAGER and brand_id not in ctx.brand_ids:
+        raise EntityNotFound("catalog entry not found")
+    if (
+        ctx.role is Role.OUTLET_MANAGER
+        and outlet_id is not None
+        and outlet_id not in ctx.outlet_ids
+    ):
+        raise EntityNotFound("catalog entry not found")
 
 
 async def resolve_catalog_parent(

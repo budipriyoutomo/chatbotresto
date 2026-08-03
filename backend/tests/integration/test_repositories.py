@@ -340,3 +340,53 @@ async def test_message_history_is_isolated_between_tenants(db_session: AsyncSess
 
     assert await messages.list_recent(tenant_b.id, convo.id, limit=10) == []
     assert len(await messages.list_recent(tenant_a.id, convo.id, limit=10)) == 1
+
+
+async def test_anonymization_strips_the_customer_but_keeps_the_row(
+    db_session: AsyncSession,
+) -> None:
+    """Retensi (PRD §12): anonimkan, jangan hapus — histori tetap terhitung."""
+    tenant = await _make_tenant(db_session, "tenant-anon")
+    outlet = await _make_outlet(db_session, tenant, "outlet-anon")
+    conversations = SqlAlchemyConversationRepository(db_session)
+    messages = SqlAlchemyMessageRepository(db_session)
+    convo = await conversations.add(
+        Conversation(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            outlet_id=outlet.id,
+            customer_phone="6281234567890",
+            customer_name="Andi",
+            last_message_at=datetime(2025, 1, 1, tzinfo=UTC),
+        )
+    )
+    await messages.add(
+        Message(
+            id=uuid.uuid4(),
+            conversation_id=convo.id,
+            tenant_id=tenant.id,
+            direction=MessageDirection.INBOUND,
+            content="nama saya Andi, alamat saya Jl. Rahasia 1",
+            wa_message_id="wa-anon-1",
+        )
+    )
+    await db_session.flush()
+
+    due = await conversations.list_for_anonymization(datetime(2026, 1, 1, tzinfo=UTC), limit=10)
+    assert [c.id for c in due] == [convo.id]
+
+    due[0].anonymize(datetime(2026, 1, 2, tzinfo=UTC))
+    await conversations.anonymize(due[0])
+
+    stored = await conversations.get(tenant.id, convo.id)
+    assert stored is not None  # the row survives, so analytics over that period still works
+    assert stored.customer_name is None
+    assert stored.customer_phone == f"anon:{convo.id}"
+    assert stored.is_anonymized is True
+    # The bodies go too: a thread whose messages still name the customer is not anonymous.
+    rows = await messages.list_for_conversation(tenant.id, convo.id, limit=10, offset=0)
+    assert [m.content for m in rows[0]] == [""]
+    # And it is no longer offered to the job a second time.
+    assert (
+        await conversations.list_for_anonymization(datetime(2026, 1, 1, tzinfo=UTC), limit=10) == []
+    )

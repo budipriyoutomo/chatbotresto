@@ -24,6 +24,7 @@ from app.domain.errors import (
     WhatsappGatewayUnavailable,
 )
 from app.domain.value_objects.phone_number import normalize_phone_number
+from app.domain.value_objects.role import Role
 from app.domain.value_objects.whatsapp_status import WhatsappStatus
 
 
@@ -51,7 +52,7 @@ class RegisterWhatsappInstance:
         self._webhook_url = webhook_url
 
     async def execute(self, ctx: RequestContext, data: NewWhatsappInstance) -> WhatsappInstance:
-        if not ctx.role.can_manage_organization():
+        if not ctx.role.can_manage_whatsapp():
             raise PermissionDenied("role cannot register WhatsApp instances")
         outlet = await _load_scoped_outlet(self._outlets, ctx, data.outlet_id)
         phone_number = normalize_phone_number(data.phone_number)
@@ -95,7 +96,7 @@ class PairWhatsappInstance:
         self._clock = clock
 
     async def execute(self, ctx: RequestContext, instance_id: UUID) -> PairingCode:
-        if not ctx.role.can_manage_organization():
+        if not ctx.role.can_manage_whatsapp():
             raise PermissionDenied("role cannot pair WhatsApp instances")
         instance = await _load_scoped_instance(self._instances, ctx, instance_id)
         qr = await self._gateway.request_pairing_qr(
@@ -168,7 +169,7 @@ class DeleteWhatsappInstance:
         self._gateway = gateway
 
     async def execute(self, ctx: RequestContext, instance_id: UUID) -> None:
-        if not ctx.role.can_manage_organization():
+        if not ctx.role.can_manage_whatsapp():
             raise PermissionDenied("role cannot delete WhatsApp instances")
         instance = await _load_scoped_instance(self._instances, ctx, instance_id)
         try:
@@ -207,5 +208,10 @@ async def _load_scoped_instance(
     else:
         instance = await instances.get(ctx.require_tenant_id(), instance_id)
     if instance is None:
+        raise EntityNotFound("whatsapp instance not found")
+    # 15 §2 "R*": an outlet manager sees the number of their own outlet and no other. Outside
+    # the assignment is 404, never 403 — the phone→tenant mapping is the most sensitive row in
+    # the system and its existence must not be confirmable (AGENTS §7 #3).
+    if ctx.role is Role.OUTLET_MANAGER and instance.outlet_id not in ctx.outlet_ids:
         raise EntityNotFound("whatsapp instance not found")
     return instance
